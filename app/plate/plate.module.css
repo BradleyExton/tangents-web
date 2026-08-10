@@ -1,0 +1,2482 @@
+/*
+ * PLATE — one press sheet.
+ *
+ * The whole route is a single sheet running through a two-colour press. Two
+ * line screens are fixed to the window and turn against each other; the sheet
+ * scrolls underneath them. Every section is a plate with a real trimmed edge,
+ * its own registration targets, and its own pair of ink offsets.
+ *
+ * A handful of custom properties do all the work, written per plate by the
+ * frame loop in components/plate/PlateRoute.tsx:
+ *
+ *   --dx --dy         the ink separation, in px, signed. Cyan takes the negative.
+ *   --reg             0 to 1. 1 is dead in register.
+ *   --slew            how far this plate is canted out of true, in deg, signed.
+ *   --dens            0 to 1. How much of a running press this is.
+ *   --bite            a fast per-onset envelope. Nonzero only while locked.
+ *   --ang-a --ang-b   the two screen angles, so a plate can print its own pair.
+ *
+ * and on the press overlay:
+ *
+ *   --sheet           0 while the hero is on the window, 1 once it is gone.
+ *   --feed            the gripper rails' travel, in px.
+ *
+ * and on the ink duct:
+ *
+ *   --run             0 to 1 through the record. Printed, never counted.
+ *   --ddx --ddy       the duct's own share of the separation.
+ *
+ * Everything below is declarative on top of those.
+ *
+ * Where the legibility lives, in one line each: the fixed screen is full
+ * weight over the hero and lifts below it (.screen), it is drawn down in the
+ * hero's own head and foot margins where the controls are (.screens), and the
+ * interference below the hero is reprinted on the sheet under the type in ink
+ * rather than in black (.ground). No section drops the device.
+ */
+
+/*
+ * The duct's own measurements live up here rather than on .route, because two
+ * of the things that depend on them are not inside it: the document's scroll
+ * padding, and the safe area a phone keeps for itself under the window.
+ *
+ *   --duct-bar    the trough itself, the part with the lever in it
+ *   --duct-safe   what the device reserves below that — the home indicator
+ *   --duct        the two together: the height the sheet has to give up
+ *
+ * --duct is a fixed number of pixels, not a share of the window, which is the
+ * point: the visible height of a phone window changes by the height of a URL
+ * bar in the middle of a scroll, and the space the sheet reserves at its foot
+ * must not move when it does.
+ */
+:global(html) {
+  background: #0e0711;
+  --duct-bar: 64px;
+  --duct-safe: env(safe-area-inset-bottom, 0px);
+  --duct: calc(var(--duct-bar) + var(--duct-safe));
+  /*
+   * The ink duct is fixed to the foot of the window, so anything the browser
+   * scrolls to on its own — a same-page anchor, or the next thing in the tab
+   * order on the way down the sheet — has to be brought to rest above it.
+   * Without this, tabbing off the bottom of the run list lands the focus ring
+   * under the player.
+   */
+  scroll-padding-bottom: calc(var(--duct) + 16px);
+}
+
+:global(body) {
+  background: #0e0711;
+  color: #ede6ec;
+  overflow-x: clip;
+}
+
+.route {
+  --stock: #0e0711;
+  --cyan: #2fd2f2;
+  --mag: #f4238b;
+  --paper: #ede6ec;
+  /*
+   * Two inks of type below the hero, and the old aubergine #96849A is not one
+   * of them. It measured 2.2:1 against its own ground once the line screen was
+   * over it, which is what made this sheet unreadable rather than merely dark.
+   *
+   * --ink is reading copy. --ink2 is furniture that is still read — column
+   * heads, keys, slugs, footnotes — but is not body copy. Both were chosen by
+   * compositing them through the screen, the plate ground and the brightest
+   * pixel of the photograph behind them and measuring the result, not by eye.
+   * See the note on .ground.
+   */
+  --ink: #e2d8e4;
+  --ink2: #d2c4d6;
+  /*
+   * Magenta is a 2:1 ink against this stock once the screen is over it —
+   * fine for a rule, useless for type either as the ink or as the ground.
+   * These are the two tints of it that hold up: --mag-solid as a ground with
+   * stock knocked out of it, --mag-lit as ink for a small mark.
+   */
+  --mag-solid: #ff6bae;
+  --mag-lit: #ffa0cd;
+  --didot: Didot, "Didot LT STD", "Bodoni 72", "Bodoni MT", "Times New Roman",
+    serif;
+  /* --duct, --duct-bar and --duct-safe are inherited from the html rule at the
+     head of this file; see the note there for why they are not set here. */
+
+  position: relative;
+  /* A press sheet is a thing you drag, not a thing that flashes grey where
+     your thumb lands. */
+  -webkit-tap-highlight-color: transparent;
+  background: var(--stock);
+  color: var(--paper);
+  font-family: var(--didot);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+/*
+ * Deliberately NOT an isolated stacking context, and neither is .sheet.
+ * The page is four thousand pixels tall; wrapping all of it in one blend group
+ * makes Chrome try to rasterise a single texture the height of the document
+ * and everything below the first screen silently stops painting. Blending is
+ * confined per plate instead — see .measure — which is bounded and cheap.
+ */
+.sheet {
+  position: relative;
+  /* The duct is fixed to the foot of the window; this is the space it is
+     given, so the last line of the colophon can still be scrolled clear. */
+  padding-bottom: var(--duct);
+}
+
+/* ------------------------------------------------------------------ *
+ * The press. Fixed to the window; the sheet moves under it.
+ * ------------------------------------------------------------------ */
+
+.press {
+  --ang-a: 9deg;
+  --ang-b: -9deg;
+  --focus: 0;
+  --impress: 0;
+  --dens: 0;
+  --feed: 0px;
+  /* 0 on the hero, 1 once the sheet has carried it off the window. */
+  --sheet: 0;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
+/*
+ * The fixed screen is the press bearing down on the window, and over the hero
+ * it stays exactly as heavy as it was. Below the hero it lifts, because this
+ * screen prints over the top of everything — including type — and a 66% ink
+ * stripe laid across a Didot hairline takes the composite contrast under a
+ * paragraph to about 1.7:1. Measured, not guessed.
+ *
+ * The interference does not go away when it lifts: each plate below carries
+ * its own pair of screens, laid on the sheet UNDER the type instead of over
+ * it. See .ground.
+ */
+
+/*
+ * The screen is also drawn down at the head and the foot of the window.
+ *
+ * No knockout behind hero type can fix contrast under this screen: it darkens
+ * the letter and the ground by the same factor, and a ratio pushed down at
+ * both ends only ever moves toward 1:1. The screen itself has to come off the
+ * type. So it does, in two narrow bands — the head margin and the foot margin,
+ * where the hero's furniture and its controls sit.
+ *
+ * The full weight is kept across the middle of the window, which is the whole
+ * of the photograph, the wordmark and the register crossing. Nothing about
+ * what makes the hero land is in those two margins.
+ */
+.screens {
+  /*
+   * The four stops were plain pixels, which is right at 800 tall and nonsense
+   * at 375: a phone in landscape has less height than the head band and the
+   * foot band want between them, the stops cross over, and the full-weight
+   * middle disappears entirely. They are pinned to a share of the window as
+   * well, so the same composition holds from a landscape phone to a desktop.
+   */
+  --m1: min(76px, 9.5vh);
+  --m2: min(168px, 21vh);
+  --m3: min(232px, 29vh);
+  --m4: min(132px, 16.5vh);
+
+  position: absolute;
+  inset: 0;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.34) 0,
+    rgba(0, 0, 0, 0.34) var(--m1),
+    rgba(0, 0, 0, 1) var(--m2),
+    rgba(0, 0, 0, 1) calc(100% - var(--m3)),
+    rgba(0, 0, 0, 0.34) calc(100% - var(--m4)),
+    rgba(0, 0, 0, 0.34) 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.34) 0,
+    rgba(0, 0, 0, 0.34) var(--m1),
+    rgba(0, 0, 0, 1) var(--m2),
+    rgba(0, 0, 0, 1) calc(100% - var(--m3)),
+    rgba(0, 0, 0, 0.34) calc(100% - var(--m4)),
+    rgba(0, 0, 0, 0.34) 100%
+  );
+}
+
+/*
+ * A square of the window's own diagonal, centred.
+ *
+ * It used to be 200% by 200%, which covers a landscape window at every angle
+ * and does not cover a portrait one: at a quarter turn the box is only twice
+ * the window's WIDTH tall, and on a phone that is less than the window's
+ * height, so the screen came up short of the head and the foot several times
+ * a minute. 142vmax clears the diagonal of any viewport, and it is also a
+ * fifth less surface than the old box on a desktop.
+ */
+.screen {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 142vmax;
+  height: 142vmax;
+  will-change: transform;
+  /* A running press bites harder between crossings and lifts further at them,
+     so the sheet's swing from dense to sharp is wider while the record is on. */
+  opacity: calc(
+    (0.92 - var(--focus) * (0.74 + var(--dens) * 0.18)) *
+      (1 - var(--sheet) * 0.78)
+  );
+}
+
+/*
+ * Nothing in .press blends. A fixed overlay with mix-blend-mode has to take
+ * the whole scrolling document as its backdrop, which drops Chrome off the
+ * composited-scrolling path and, on a page this tall, paints the sheet at the
+ * wrong offset. The ink here is very nearly black, so multiplying it and
+ * simply laying it over come out within a couple of levels of each other.
+ */
+
+.screenA {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(4, 2, 6, 0.66) 0 1.4px,
+    rgba(4, 2, 6, 0) 1.4px 5px
+  );
+  transform: translate(-50%, -50%) rotate(var(--ang-a));
+}
+
+.screenB {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(4, 2, 6, 0.6) 0 1.4px,
+    rgba(4, 2, 6, 0) 1.4px 5px
+  );
+  transform: translate(-50%, -50%) rotate(var(--ang-b));
+}
+
+/* Paper tooth. */
+.tooth {
+  position: absolute;
+  inset: 0;
+  opacity: calc(0.44 - var(--sheet) * 0.18);
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    rgba(237, 230, 236, 0.16) 0.5px,
+    transparent 0.5px
+  );
+  background-size: 3px 3px;
+}
+
+/* The impression the sheet takes when the record arrives. */
+.impress {
+  position: absolute;
+  inset: 0;
+  opacity: calc(var(--impress) * 0.62);
+  background: radial-gradient(
+    128% 92% at 50% 44%,
+    rgba(244, 35, 139, 0.5) 0%,
+    rgba(47, 210, 242, 0.26) 44%,
+    rgba(14, 7, 17, 0) 78%
+  );
+}
+
+/*
+ * The grippers.
+ *
+ * The perforated edge of the sheet, running down both sides of the window. It
+ * travels on the scroll offset, so scrolling is the paper actually feeding
+ * through the press rather than a page being moved; and it creeps on its own
+ * even when nobody touches anything, much faster once the record is locked.
+ *
+ * One repeating gradient and a background-position write per frame — no
+ * transform on a document-tall element, no blend, nothing to rasterise.
+ */
+.feed {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  opacity: calc(0.5 + var(--dens) * 0.5);
+  background-image:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(237, 230, 236, 0.5) 0 2px,
+      rgba(237, 230, 236, 0) 2px 26px
+    ),
+    repeating-linear-gradient(
+      to bottom,
+      rgba(47, 210, 242, 0.42) 0 1px,
+      rgba(47, 210, 242, 0) 1px 130px
+    );
+  background-repeat: repeat-y, repeat-y;
+  background-position-y: var(--feed), var(--feed);
+}
+
+.feedL {
+  left: 0;
+  border-right: 1px solid rgba(237, 230, 236, 0.12);
+}
+
+.feedR {
+  right: 0;
+  border-left: 1px solid rgba(237, 230, 236, 0.12);
+}
+
+/* ------------------------------------------------------------------ *
+ * The ink duct.
+ *
+ * The player. It is the printer's control strip off the foot of the hero,
+ * turned into a piece of the press that stays with the sheet: a shallow
+ * trough across the bottom of the window with the lever at its head, the run
+ * inked into it from the left, and a densitometer reading the ink at its
+ * foot.
+ *
+ * It is a sibling of .press and NOT inside it — the press overlay takes no
+ * pointer events by design, and this is the one thing on the sheet that must.
+ * Like the press, nothing in here blends: a fixed layer with mix-blend-mode
+ * takes the whole scrolling document as its backdrop and paints at the wrong
+ * offset, which is why the plates' own .patch furniture cannot be reused here.
+ *
+ * The sheet reserves --duct at its foot, so the duct covers nothing.
+ * ------------------------------------------------------------------ */
+
+.duct {
+  --run: 0;
+  --ddx: 0px;
+  --ddy: 0px;
+  --dens: 0;
+  --heat: 0;
+  --focus: 0;
+
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 70;
+  height: var(--duct);
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2.4vw, 30px);
+  /* The trough is the top --duct-bar of the box; the rest is the strip the
+     phone keeps for its own home indicator, which the duct fills with stock so
+     the sheet does not appear to end in a bar of nothing. In landscape the
+     notch is at one side, so the side padding takes its inset too. */
+  padding: 0 calc(clamp(14px, 3vw, 38px) + env(safe-area-inset-right, 0px))
+    var(--duct-safe) calc(clamp(14px, 3vw, 38px) + env(safe-area-inset-left, 0px));
+  background: linear-gradient(
+    to top,
+    rgba(14, 7, 17, 0.99) 0%,
+    rgba(14, 7, 17, 0.99) 62%,
+    rgba(14, 7, 17, 0.93) 100%
+  );
+}
+
+/* The lip of the trough: the same rule struck twice, once in each ink. */
+.ductLip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  pointer-events: none;
+}
+
+.ductLipInk {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  will-change: transform;
+}
+
+.ductLipC {
+  top: 0;
+  background: var(--cyan);
+  opacity: calc(0.34 + var(--focus) * 0.5 + var(--dens) * 0.14);
+  transform: translate3d(0, calc(var(--ddy) * -0.5), 0);
+}
+
+.ductLipM {
+  top: 2px;
+  background: var(--mag);
+  opacity: calc(0.3 + var(--focus) * 0.5 + var(--dens) * 0.14);
+  transform: translate3d(0, calc(var(--ddy) * 0.5), 0);
+}
+
+/* The lever. */
+.lever {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  height: 44px;
+  padding: 0 clamp(12px, 1.8vw, 20px);
+  cursor: pointer;
+  background: rgba(14, 7, 17, 0.55);
+  color: var(--paper);
+  border: 1px solid rgba(237, 230, 236, 0.55);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transition: border-color 0.22s, color 0.22s, background-color 0.22s;
+}
+
+/*
+ * Hover, everywhere on this sheet, is behind `hover: hover`.
+ *
+ * A phone has no pointer to hover with, and a browser that emulates one leaves
+ * the state stuck on whatever was last tapped — the ticket box in particular
+ * inverts to a cyan solid and stays that way. Nothing on the sheet is only
+ * reachable through hover; every one of these has a focus-visible twin or is
+ * pure decoration.
+ */
+@media (hover: hover) {
+  .lever:hover {
+    border-color: var(--cyan);
+    color: var(--cyan);
+  }
+}
+
+/* Touch has no hover, so it gets the acknowledgement instead. */
+.lever:active {
+  background: rgba(47, 210, 242, 0.14);
+  border-color: var(--cyan);
+}
+
+/* A registration target at quarter size, so the lever is press furniture too. */
+.leverMark {
+  position: relative;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--mag-lit);
+  transition: border-color 0.22s;
+}
+
+.leverMark::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: var(--mag);
+  transition: background-color 0.22s;
+}
+
+.leverOn .leverMark {
+  border-color: var(--cyan);
+}
+
+.leverOn .leverMark::after {
+  background: var(--cyan);
+}
+
+/* The trough. */
+.track {
+  position: relative;
+  flex: 1;
+  min-width: 60px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.rail {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 14px;
+  border: 1px solid rgba(210, 196, 214, 0.3);
+  background: rgba(237, 230, 236, 0.04);
+  transition: border-color 0.6s ease, background-color 0.6s ease;
+}
+
+/*
+ * The furniture itself reads as engaged, not only the ink in it. This is the
+ * one thing on the duct driven by the transport rather than by the frame loop,
+ * so it eases in over half a second and stays — a state, not a flicker.
+ */
+.running .rail {
+  border-color: rgba(47, 210, 242, 0.5);
+  background: rgba(47, 210, 242, 0.08);
+}
+
+/* The densitometer steps the trough is divided into. Static and free. */
+.railCells {
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(210, 196, 214, 0.22) 0 1px,
+    rgba(210, 196, 214, 0) 1px 22px
+  );
+}
+
+/*
+ * The run, printed. Cyan in the upper lane, magenta in the lower, and the
+ * overprint hairline between them — which comes up to paper white exactly when
+ * the two screens cross and the whole sheet goes sharp. That is the position
+ * readout: how much of the strip has been inked. There is no clock on it.
+ */
+.lane {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 4px;
+  transform-origin: 0 50%;
+  will-change: transform;
+}
+
+.laneC {
+  top: 0;
+  background: var(--cyan);
+  opacity: calc(0.62 + var(--dens) * 0.3);
+  transform: translate3d(0, calc(var(--ddy) * -0.4), 0) scaleX(var(--run));
+}
+
+.laneM {
+  bottom: 0;
+  background: var(--mag);
+  opacity: calc(0.58 + var(--dens) * 0.3);
+  transform: translate3d(0, calc(var(--ddy) * 0.4), 0) scaleX(var(--run));
+}
+
+.laneOver {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 4px;
+  background: var(--paper);
+  transform-origin: 0 50%;
+  transform: scaleX(var(--run));
+  opacity: calc(0.24 + var(--focus) * 0.56);
+  will-change: transform;
+}
+
+/*
+ * The head of the ink. A full-width box translated by a share of its own
+ * width, so the mark rides the run on a composited transform and nothing here
+ * ever asks for layout.
+ */
+.inkHead {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(calc(var(--run) * 100%), 0, 0);
+}
+
+/* The wet edge, trailing just behind the head, where the ink is still going
+   down. `.inkHead` is a full-width box shifted by a share of its own width, so
+   its left edge is the head — this hangs off that edge, not off the box. */
+.wet {
+  position: absolute;
+  left: -22px;
+  top: -1px;
+  bottom: -1px;
+  width: 22px;
+  opacity: calc(0.45 + var(--dens) * 0.55);
+  background: linear-gradient(
+    90deg,
+    rgba(244, 35, 139, 0) 0%,
+    rgba(244, 35, 139, 0.5) 62%,
+    rgba(237, 230, 236, 0.9) 100%
+  );
+}
+
+.headMark {
+  position: absolute;
+  left: -6px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin-top: -6px;
+  border: 1px solid var(--cyan);
+  border-radius: 50%;
+}
+
+/* The register line through it, and the second impression in the other ink. */
+.headMark::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -10px;
+  bottom: -10px;
+  width: 1px;
+  margin-left: -0.5px;
+  background: rgba(237, 230, 236, 0.75);
+}
+
+.headMark::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 1px solid var(--mag);
+  border-radius: 50%;
+  will-change: transform;
+  transform: translate3d(var(--ddx), calc(var(--ddy) * 0.6), 0);
+}
+
+/*
+ * The seek. A real range input at the full height of the duct, laid over the
+ * trough and made transparent: it drags, it takes a click anywhere along the
+ * run, it takes Home, End, the arrows and page keys, and it announces where it
+ * is. The graphic above is what you see; this is what you use.
+ */
+.seek {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  cursor: ew-resize;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  /* Not `opacity: 0`. The track and the thumb are made transparent one by one
+     instead, so the control keeps a rendered, hit-testable, ordinarily
+     exposed box — a whole slider faded to nothing is the sort of thing that
+     gets skipped. */
+  color: transparent;
+  /*
+   * A thumb you cannot drag is a thumb you do not have. Left to itself the
+   * browser claims a touch that starts here for the scroll as soon as it
+   * moves more than a few pixels, and the drag turns into the page going by.
+   * The duct is a fixed strip at the foot of the window with nothing behind it
+   * to scroll, so it gives up the gesture entirely and keeps the drag.
+   */
+  touch-action: none;
+  /* A slow drag along the trough must not start selecting the sheet behind it. */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.seek::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+  border: 0;
+}
+
+.seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  /* Narrow on purpose. The thumb is invisible — the ink in the trough is what
+     you read — and a wide one insets its own travel by half its width at each
+     end, so the value and the graphic disagree by that much. On a phone the
+     trough is a third of the length it is on a desktop and 18px of that was
+     five per cent of the run. */
+  width: 8px;
+  height: 100%;
+  background: transparent;
+  border: 0;
+}
+
+.seek::-moz-range-track {
+  height: 100%;
+  background: transparent;
+  border: 0;
+}
+
+.seek::-moz-range-progress {
+  background: transparent;
+}
+
+.seek::-moz-range-thumb {
+  /* Narrow on purpose. The thumb is invisible — the ink in the trough is what
+     you read — and a wide one insets its own travel by half its width at each
+     end, so the value and the graphic disagree by that much. On a phone the
+     trough is a third of the length it is on a desktop and 18px of that was
+     five per cent of the run. */
+  width: 8px;
+  height: 100%;
+  background: transparent;
+  border: 0;
+}
+
+/* The route's focus ring, moved onto the graphic — the control itself has no
+   pixels of its own to put it round. */
+.track:has(.seek:focus-visible) .rail {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 2px var(--stock), 3px 3px 0 2px var(--mag);
+}
+
+/*
+ * The densitometer. It reads the ink actually going down, which is why it is
+ * never still: `--heat` moves at rest as well, only less. The record arriving
+ * raises the floor it moves above rather than switching it on.
+ */
+.density {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  flex: none;
+  height: 20px;
+}
+
+.densPatch {
+  display: block;
+  width: 7px;
+  height: 100%;
+  transform-origin: 50% 100%;
+  transform: scaleY(calc(0.42 + var(--heat) * 0.58));
+  opacity: calc((0.18 + var(--dens) * 0.32 + var(--heat) * 0.5) * var(--s, 1));
+  will-change: transform;
+}
+
+.densPatch:nth-child(odd) {
+  background: var(--cyan);
+}
+
+.densPatch:nth-child(even) {
+  background: var(--mag);
+}
+
+/* ------------------------------------------------------------------ *
+ * A plate.
+ * ------------------------------------------------------------------ */
+
+.plate {
+  --dx: 0px;
+  --dy: 0px;
+  --reg: 0;
+  --heat: 0;
+  --slew: 0deg;
+  --dens: 0;
+  --bite: 0;
+  --ang-a: 9deg;
+  --ang-b: -9deg;
+  --pad-x: clamp(22px, 6vw, 96px);
+  --pad-y: clamp(76px, 13vh, 150px);
+
+  position: relative;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: var(--pad-y) var(--pad-x);
+}
+
+/* ------------------------------------------------------------------ *
+ * The plate's own ground.
+ *
+ * This is where the legibility is bought, and it is bought by moving the
+ * device rather than dropping it.
+ *
+ * Below the hero the two screens are not the press pressing down on the
+ * window any more — they are ink already on the sheet, printed UNDER the
+ * type, and printed in cyan and magenta rather than in near-black. So the
+ * ground behind a paragraph is a faint two-colour corduroy that gets lighter
+ * where the two cross instead of a black chopping-board that eats the
+ * hairlines. Same two angles, same clock, same crossing; it just falls
+ * behind the words instead of across them.
+ *
+ * The wash sits between the photograph and the type: the pictures down here
+ * carry flash highlights at L ~= 0.85, which is what was putting the venue
+ * column against a bright face.
+ * ------------------------------------------------------------------ */
+
+.ground {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wash {
+  position: absolute;
+  inset: 0;
+  background: var(--stock);
+  /* The wash thins as the press runs — more ink on the sheet, and the
+     photographs under it come up. */
+  opacity: calc(0.5 - var(--dens) * 0.07);
+}
+
+/*
+ * The same square as .screen, sized to the plate's own diagonal.
+ *
+ * `--gside` is written by the frame loop the one time a plate's box changes
+ * size, and never again. A plate on a phone is three or four times taller than
+ * it is wide, so the old 200%-by-200% box left an uncovered strip at the head
+ * and the foot of the ground at every angle near a quarter turn — and it was
+ * also a fifth more surface than a square of the diagonal. The centring is
+ * folded into the transform, which is rewritten every frame anyway, so the
+ * fallback before the first frame is still centred.
+ */
+.grain {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--gside, 200%);
+  height: var(--gside, 200%);
+  will-change: transform;
+  /* In register the interference vanishes here too. */
+  opacity: calc(1 - var(--reg) * 0.5);
+}
+
+/*
+ * The plate's own two screens carry it out of true as well.
+ *
+ * `--slew` is how far this plate is canted, signed, and it is nonzero only
+ * while the plate is arriving from below the fold or being carried off the
+ * top — never while it is in the half of the window it gets read in. Here it
+ * is multiplied up and applied to the two screens in opposite directions, so
+ * an arriving plate's ground is a wild, coarse interference that resolves into
+ * the ordinary corduroy exactly as the plate squares up.
+ *
+ * It goes on the screens rather than on .ground because these two elements are
+ * already composited and already have their transform rewritten every frame.
+ * Rotating .ground itself would make a render surface out of a plate-sized box
+ * with two 200%-wide gradients inside it — a repaint per frame on the one
+ * device that cannot afford it.
+ */
+.grainA {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(47, 210, 242, 0.19) 0 1.4px,
+    rgba(47, 210, 242, 0) 1.4px 5px
+  );
+  transform: translate(-50%, -50%) rotate(calc(var(--ang-a) + var(--slew) * 5));
+}
+
+.grainB {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(244, 35, 139, 0.17) 0 1.4px,
+    rgba(244, 35, 139, 0) 1.4px 5px
+  );
+  transform: translate(-50%, -50%) rotate(calc(var(--ang-b) - var(--slew) * 5));
+}
+
+/*
+ * A plate the sheet has not brought anywhere near the window.
+ *
+ * Set by the frame loop on the one frame the plate crosses the gate, and on
+ * no other. Everything hidden here is a promoted, animated surface the size
+ * of the plate — the two line screens on its ground and its trim group, which
+ * is a blend group with ten hairlines in it. Off the window they are pure
+ * texture. What is left standing is the plate's stock wash and all of its
+ * type, so nothing about the document, the reading order or the height of the
+ * sheet moves; measured at 375x812 this is about seven megapixels of
+ * composited surface that stops existing at any given scroll position.
+ *
+ * The gate is 0.6 of a window below and 1.6 above, so a plate is painting
+ * again long before there is any chance of seeing it.
+ */
+.offPress .grain,
+.offPress .trim {
+  visibility: hidden;
+}
+
+/* The plate's real printed area. Everything that marks an edge marks this. */
+.trim {
+  position: absolute;
+  inset: var(--pad-y) var(--pad-x);
+  z-index: 5;
+  pointer-events: none;
+  /* Bounded blend group, same reason as .measure: the two inks of a mark still
+     fuse to paper white where they land on each other, but the group is the
+     size of one plate rather than the whole sheet. */
+  isolation: isolate;
+  will-change: transform;
+  /*
+   * The printed frame is what visibly goes out of true: it swings off the
+   * type, which stays square and stays legible, and slams back as the plate
+   * comes up into the reading half of the window. On top of that it is nipped
+   * a hair on every hard onset while the record is locked — the plate taking
+   * the impression, over and over, for as long as the press is running.
+   *
+   * Cheap to promote: the box is empty and its children are ten hairlines.
+   */
+  transform: rotate(var(--slew)) scaleY(calc(1 - var(--bite) * 0.007));
+}
+
+.edge {
+  position: absolute;
+  inset: 0;
+  border: 1px solid currentColor;
+  mix-blend-mode: screen;
+  opacity: calc(0.14 + var(--reg) * 0.22 + var(--dens) * 0.16);
+}
+
+.inkc {
+  color: var(--cyan);
+}
+
+.inkm {
+  color: var(--mag);
+}
+
+.edge.inkc,
+.target.inkc {
+  transform: translate3d(
+    calc(var(--dx) * -0.8),
+    calc(var(--dy) * -0.8),
+    0
+  );
+}
+
+.edge.inkm,
+.target.inkm {
+  transform: translate3d(calc(var(--dx) * 0.8), calc(var(--dy) * 0.8), 0);
+}
+
+.target {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  margin: -10px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  mix-blend-mode: screen;
+  opacity: calc(0.3 + var(--reg) * 0.55 + var(--dens) * 0.12);
+}
+
+.target::before,
+.target::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+}
+
+.target::before {
+  left: 50%;
+  top: -7px;
+  margin-left: -0.5px;
+  width: 1px;
+  height: calc(100% + 14px);
+}
+
+.target::after {
+  top: 50%;
+  left: -7px;
+  margin-top: -0.5px;
+  height: 1px;
+  width: calc(100% + 14px);
+}
+
+.tl {
+  left: 0;
+  top: 0;
+}
+.tr {
+  left: 100%;
+  top: 0;
+}
+.bl {
+  left: 0;
+  top: 100%;
+}
+.br {
+  left: 100%;
+  top: 100%;
+}
+
+/*
+ * Press furniture, one rule for all of it.
+ *
+ * The old setting was 9–11px Didot at 0.36–0.42em. That is the single biggest
+ * reason the sheet was unreadable: Didot's hairlines are sub-pixel at those
+ * sizes and the tracking pulled every word apart into unrelated letters. Real
+ * press furniture is set larger and tighter than that. 12–13px at 0.2em, in
+ * the bold cut so the thin strokes have something to stand on.
+ */
+.slug {
+  position: absolute;
+  left: var(--pad-x);
+  top: calc(var(--pad-y) - 34px);
+  z-index: 3;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--ink2);
+}
+
+/* Visually hidden, still spoken. */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/*
+ * Focus, in the route's own idiom: two rings, one per ink, deliberately out of
+ * register with each other. It is the loudest thing on the sheet when it is on
+ * and it is impossible to miss where you are.
+ */
+.route :focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 2px var(--stock), 3px 3px 0 2px var(--mag);
+  border-radius: 1px;
+}
+
+/* One blend group per plate, no taller than the plate itself. The bottom
+   padding keeps the last line of a plate off its own trim rule. */
+.measure {
+  position: relative;
+  z-index: 2;
+  isolation: isolate;
+  padding-bottom: 14px;
+}
+
+/* ------------------------------------------------------------------ *
+ * Ink — type and photographs.
+ * ------------------------------------------------------------------ */
+
+.ink {
+  position: relative;
+  display: inline-block;
+}
+
+.inkBody {
+  color: transparent;
+}
+
+.inkLayer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+.inkLayerC {
+  color: var(--cyan);
+  transform: translate3d(
+    calc(var(--dx) * -0.5 * var(--w, 1)),
+    calc(var(--dy) * -0.5 * var(--w, 1)),
+    0
+  );
+}
+
+.inkLayerM {
+  color: var(--mag);
+  transform: translate3d(
+    calc(var(--dx) * 0.5 * var(--w, 1)),
+    calc(var(--dy) * 0.5 * var(--w, 1)),
+    0
+  );
+}
+
+.photo {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  --bleed: 3%;
+  --pos: 50% 40%;
+}
+
+.flat {
+  position: absolute;
+  inset: calc(var(--bleed) * -1);
+  background-repeat: no-repeat, no-repeat;
+  background-size: cover, cover;
+  background-position: var(--pos), var(--pos);
+  background-blend-mode: multiply;
+  mix-blend-mode: screen;
+  will-change: transform;
+  /*
+   * The ink runs heavier while the press is running: the picture comes up
+   * brighter, harder and more saturated in its two colours, and each hard
+   * impression drives it a shade further.
+   *
+   * The three terms used to be worked out here, in calc, out of --reg --heat
+   * --dens and --bite. All four of those change every frame, so the computed
+   * filter changed every frame, so every one of the fourteen filtered flats
+   * on the sheet was re-rendered every frame — the single most expensive
+   * thing a phone had to do on this page, and the only property written here
+   * that the compositor cannot take for nothing. The frame loop now hands
+   * over the three numbers already worked out and already rounded to a step
+   * finer than the eye, and writes them only when the rounded value moves.
+   */
+  filter: brightness(var(--fb, 0.86)) contrast(var(--fc, 1.08))
+    saturate(var(--fs, 1));
+}
+
+.flatC {
+  transform: translate3d(
+    calc(var(--dx) * -1 * var(--w, 1)),
+    calc(var(--dy) * -1 * var(--w, 1)),
+    0
+  );
+}
+
+.flatM {
+  transform: translate3d(
+    calc(var(--dx) * var(--w, 1)),
+    calc(var(--dy) * var(--w, 1)),
+    0
+  );
+}
+
+/* The control strip. */
+.bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 9px;
+}
+
+.patch {
+  display: block;
+  width: clamp(16px, 3vw, 34px);
+  mix-blend-mode: screen;
+}
+
+.patchC {
+  background: var(--cyan);
+  transform: translate3d(calc(var(--dx) * -0.5), 0, 0);
+}
+
+.patchM {
+  background: var(--mag);
+  transform: translate3d(calc(var(--dx) * 0.5), 0, 0);
+}
+
+.patchOver {
+  position: relative;
+  display: block;
+  width: clamp(22px, 4vw, 46px);
+}
+
+.patchOver > span {
+  position: absolute;
+  inset: 0;
+}
+
+/* ------------------------------------------------------------------ *
+ * Plate 00 — the hero.
+ * ------------------------------------------------------------------ */
+
+.pHero {
+  --pad-x: clamp(16px, 3.2vw, 40px);
+  --pad-y: clamp(16px, 3.2vh, 40px);
+  max-width: none;
+  /* The window less the duct. The duct then reads as the hero's own foot on
+     arrival, which is exactly where the control strip used to be. */
+  min-height: calc(100vh - var(--duct));
+  min-height: calc(100svh - var(--duct));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pHero .measure {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.heroArt {
+  position: absolute;
+  inset: calc(var(--pad-y) * -1) calc(var(--pad-x) * -1);
+  overflow: hidden;
+  z-index: 0;
+}
+
+.vignette {
+  position: absolute;
+  inset: calc(var(--pad-y) * -1) calc(var(--pad-x) * -1);
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(
+    92% 76% at 50% 44%,
+    rgba(14, 7, 17, 0) 22%,
+    rgba(14, 7, 17, 0.62) 62%,
+    rgba(14, 7, 17, 0.96) 100%
+  );
+}
+
+.heroGrid {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: clamp(14px, 2vh, 26px);
+  min-height: 0;
+}
+
+.heroTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+.heroMark {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--paper);
+  text-shadow: 0 1px 10px rgba(14, 7, 17, 0.98), 0 0 26px rgba(14, 7, 17, 0.9);
+}
+
+.labelDim {
+  align-self: center;
+  font-size: 11px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--ink2);
+  text-shadow: 0 1px 10px rgba(14, 7, 17, 0.96);
+}
+
+/*
+ * The way back to the chooser, in the sheet's own language: on a press the
+ * docket is the sheet that says what else is on the run. It is set as the
+ * hero's own furniture rather than as a button, and it is repeated in the
+ * colophon so it is reachable from both ends of the sheet.
+ */
+.docket {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 4px 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-decoration: none;
+  text-shadow: 0 1px 10px rgba(14, 7, 17, 0.98), 0 0 26px rgba(14, 7, 17, 0.92);
+  transition: color 0.22s;
+}
+
+/* A registration target, half-size, standing in for an arrow. */
+.docketMark {
+  display: block;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1px solid var(--cyan);
+  border-radius: 50%;
+  box-shadow: 2px 0 0 -1px var(--mag);
+  transition: box-shadow 0.22s;
+}
+
+.docket:focus-visible {
+  color: var(--paper);
+}
+
+@media (hover: hover) {
+  .docket:hover {
+    color: var(--paper);
+  }
+
+  .docket:hover .docketMark {
+    box-shadow: 4px 0 0 -1px var(--mag);
+  }
+}
+
+.docketText {
+  border-bottom: 1px solid rgba(226, 216, 228, 0.45);
+  padding-bottom: 2px;
+}
+
+.heroMid {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  gap: clamp(12px, 2.4vh, 26px);
+}
+
+/* The photograph is bright exactly where the title sits, so the sheet gets a
+   soft flood of stock behind the display type. Without it the caption is
+   unreadable over the blindfold. */
+.heroMid::before {
+  content: "";
+  position: absolute;
+  left: -8%;
+  right: -8%;
+  top: -10%;
+  bottom: -12%;
+  pointer-events: none;
+  background: radial-gradient(
+    56% 62% at 50% 52%,
+    rgba(14, 7, 17, 0.8) 0%,
+    rgba(14, 7, 17, 0.5) 52%,
+    rgba(14, 7, 17, 0) 100%
+  );
+}
+
+.wordmark {
+  position: relative;
+  margin: 0;
+  font-size: clamp(2.6rem, 13vw, 11rem);
+  font-weight: 400;
+  line-height: 0.94;
+  letter-spacing: 0.1em;
+  text-indent: 0.1em;
+  white-space: nowrap;
+}
+
+.wordmark .inkLayer,
+.colWord .inkLayer {
+  text-shadow: 0 2px 34px rgba(14, 7, 17, 0.55);
+}
+
+.caption {
+  position: relative;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 2vw, 22px);
+  font-style: italic;
+  font-size: clamp(0.85rem, 1.5vw, 1.15rem);
+  letter-spacing: 0.04em;
+  color: var(--paper);
+  text-shadow: 0 1px 14px rgba(14, 7, 17, 0.98), 0 0 40px rgba(14, 7, 17, 0.9);
+}
+
+.rule {
+  display: block;
+  height: 1px;
+  width: clamp(30px, 7vw, 92px);
+  background: rgba(150, 132, 154, 0.55);
+}
+
+.heroBot {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: end;
+  gap: clamp(12px, 2vw, 26px) clamp(16px, 3vw, 34px);
+}
+
+/* ------------------------------------------------------------------ *
+ * Elsewhere, and what is honestly there.
+ *
+ * Two of the four off-site links have no address yet. They used to be set
+ * exactly like the two that work, which is a small lie the sheet tells every
+ * visitor. They are now marked with a degree sign and set as plain type, not
+ * as links: no underline, no pointer, not in the tab order, and a footnote
+ * saying what the mark means. Like "not recorded on this sheet", the note is
+ * a statement about the page and not a claim about the band.
+ * ------------------------------------------------------------------ */
+
+.elsewhere {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0 clamp(14px, 2.4vw, 30px);
+}
+
+.nav a,
+.navUnset {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.nav a {
+  color: var(--paper);
+  border-bottom: 1px solid rgba(237, 230, 236, 0.42);
+  transition: color 0.22s, border-color 0.22s;
+}
+
+.nav a:focus-visible {
+  color: var(--cyan);
+  border-color: var(--cyan);
+}
+
+@media (hover: hover) {
+  .nav a:hover {
+    color: var(--cyan);
+    border-color: var(--cyan);
+  }
+}
+
+.navUnset {
+  color: var(--ink2);
+  cursor: default;
+  /* Distinguished from a live link by having no rule under it and no ink in
+     it, not by being faded past reading. */
+  border-bottom: 1px dotted rgba(210, 196, 214, 0.45);
+}
+
+.mark {
+  font-size: 0.9em;
+  margin-left: 0.25em;
+  color: var(--mag-lit);
+  vertical-align: super;
+  line-height: 1;
+}
+
+.unsetNote {
+  margin: 0;
+  font-size: 12px;
+  font-style: italic;
+  letter-spacing: 0.03em;
+  text-transform: none;
+  color: var(--ink2);
+}
+
+.unsetNote .mark {
+  vertical-align: baseline;
+  margin: 0 0.3em 0 0;
+}
+
+.cueLabel {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--ink2);
+  text-shadow: 0 1px 10px rgba(14, 7, 17, 0.96);
+}
+
+/* ------------------------------------------------------------------ *
+ * Shared plate furniture below the hero.
+ * ------------------------------------------------------------------ */
+
+.head {
+  margin: 0 0 clamp(28px, 5vh, 60px);
+}
+
+.headWord {
+  margin: 0;
+  font-size: clamp(2rem, 7vw, 4.6rem);
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.03em;
+}
+
+.headNote {
+  margin: clamp(10px, 1.6vh, 18px) 0 0;
+  font-style: italic;
+  font-size: clamp(1.05rem, 1.9vw, 1.3rem);
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+/*
+ * A footnote on a plate. Same mark as the one beside the thing it explains.
+ * Set at reading size, not at furniture size — a footnote nobody can read is
+ * not a disclosure.
+ */
+.note {
+  position: relative;
+  z-index: 1;
+  margin: clamp(18px, 3vh, 30px) 0 0;
+  max-width: 62ch;
+  font-size: 13px;
+  font-style: italic;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  color: var(--ink2);
+}
+
+.note .mark {
+  vertical-align: baseline;
+  margin: 0 0.4em 0 0;
+}
+
+/* ------------------------------------------------------------------ *
+ * Plate 01 — the index.
+ * ------------------------------------------------------------------ */
+
+.indexArt {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: min(32%, 300px);
+  height: 100%;
+  overflow: hidden;
+  opacity: 0.3;
+  z-index: 0;
+  -webkit-mask-image: linear-gradient(
+    to left,
+    rgba(0, 0, 0, 1) 30%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  mask-image: linear-gradient(
+    to left,
+    rgba(0, 0, 0, 1) 30%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.index {
+  position: relative;
+  z-index: 1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-width: 900px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, auto) minmax(30px, 1fr) auto;
+  align-items: baseline;
+  gap: 0 clamp(10px, 2vw, 22px);
+  padding: clamp(9px, 1.5vh, 16px) 0;
+  border-bottom: 1px solid rgba(210, 196, 214, 0.2);
+}
+
+.rowN {
+  font-size: clamp(0.95rem, 1.6vw, 1.15rem);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+  color: var(--paper);
+}
+
+.rowTitle {
+  font-size: clamp(1.2rem, 4.4vw, 2.5rem);
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+}
+
+.leader {
+  position: relative;
+  height: 1em;
+  color: rgba(210, 196, 214, 0.6);
+}
+
+.leader::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.3em;
+  height: 2px;
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    currentColor 1px,
+    transparent 1.2px
+  );
+  background-size: 8px 2px;
+  background-repeat: repeat-x;
+}
+
+.rowTime {
+  font-size: clamp(1rem, 1.7vw, 1.2rem);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--paper);
+}
+
+/* Ruled in but not set. The distinction is the empty measure and the lighter
+   leader, not a numeral faded past reading — the footnote already says what
+   these four are. */
+.rowUnset .rowN,
+.rowUnset .rowTime {
+  color: var(--ink2);
+}
+
+.rowUnset .leader {
+  color: rgba(210, 196, 214, 0.26);
+}
+
+.rowUnset .rowTitle::after {
+  content: "";
+}
+
+.indexFoot {
+  position: relative;
+  z-index: 1;
+  margin: clamp(20px, 3vh, 34px) 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px 24px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+/* ------------------------------------------------------------------ *
+ * Plate 02 — the proof.
+ * ------------------------------------------------------------------ */
+
+.proof {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: clamp(18px, 3vw, 40px);
+  align-items: start;
+}
+
+.frame {
+  position: relative;
+  margin: 0;
+}
+
+.frame::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 1px solid rgba(210, 196, 214, 0.28);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.frameWide {
+  grid-column: 1 / span 8;
+  aspect-ratio: 3 / 2;
+}
+
+.frameSquare {
+  grid-column: 9 / span 4;
+  aspect-ratio: 1 / 1;
+  align-self: end;
+}
+
+.frameTall {
+  grid-column: 4 / span 9;
+  aspect-ratio: 16 / 7;
+  margin-top: clamp(10px, 2vh, 26px);
+}
+
+.frameCap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 10px);
+  display: flex;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.frameCap span {
+  color: var(--mag-lit);
+}
+
+.lineup {
+  margin: clamp(52px, 8vh, 96px) 0 0;
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2.4vw, 26px);
+  font-style: italic;
+  font-size: clamp(0.95rem, 2.2vw, 1.5rem);
+  color: var(--paper);
+}
+
+.proofBar {
+  margin-top: clamp(22px, 4vh, 44px);
+}
+
+/* ------------------------------------------------------------------ *
+ * Plate 03 — the run list.
+ * ------------------------------------------------------------------ */
+
+.runArt {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0.24;
+  z-index: 0;
+  -webkit-mask-image: radial-gradient(
+    90% 80% at 62% 46%,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0) 82%
+  );
+  mask-image: radial-gradient(
+    90% 80% at 62% 46%,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0) 82%
+  );
+}
+
+.runHead,
+.runRow {
+  display: grid;
+  grid-template-columns:
+    clamp(88px, 12vw, 168px) minmax(0, 1fr) minmax(0, 1.15fr)
+    auto;
+  grid-template-areas: "date city venue status";
+  align-items: baseline;
+  gap: clamp(10px, 2.4vw, 30px);
+}
+
+.runHead {
+  position: relative;
+  z-index: 1;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(198, 182, 202, 0.5);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink2);
+}
+
+.run {
+  position: relative;
+  z-index: 1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.runRow {
+  padding: clamp(14px, 2.6vh, 28px) 0;
+  border-bottom: 1px solid rgba(198, 182, 202, 0.24);
+}
+
+.runDate {
+  grid-area: date;
+  font-size: clamp(1.5rem, 4.6vw, 3rem);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.runCity {
+  grid-area: city;
+  font-size: clamp(1.05rem, 2.6vw, 1.7rem);
+  font-style: italic;
+}
+
+/*
+ * The venue column was the least readable thing on the sheet: 11px at 0.32em
+ * in --dim, over the brightest part of a flash photograph. It is now the same
+ * weight of information it actually is — where the show is — set at reading
+ * size in the reading ink.
+ */
+.runVenue {
+  grid-area: venue;
+  align-self: center;
+  font-size: clamp(0.95rem, 1.5vw, 1.1rem);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.runStatus {
+  grid-area: status;
+  align-self: center;
+  justify-self: end;
+}
+
+/*
+ * A ticket, printed on the sheet: a ruled box in cyan, big enough to hit with
+ * a thumb, that inverts to a solid when you take it. It reads as a control at
+ * a glance, which the old underlined 10px caps did not.
+ */
+.ticket {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 16px;
+  /* Knocked out of the sheet, so the ink of the label is read against stock
+     and not against whatever the plate's ground happens to be doing. */
+  background: rgba(14, 7, 17, 0.66);
+  border: 1px solid rgba(47, 210, 242, 0.78);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--cyan);
+  text-decoration: none;
+  transition: background-color 0.22s, color 0.22s, border-color 0.22s;
+}
+
+@media (hover: hover) {
+  .ticket:hover {
+    background: var(--cyan);
+    border-color: var(--cyan);
+    color: var(--stock);
+  }
+
+  .ticket:hover .mark {
+    color: var(--stock);
+  }
+}
+
+.ticket:active {
+  background: var(--cyan);
+  border-color: var(--cyan);
+  color: var(--stock);
+}
+
+.ticket:active .mark {
+  color: var(--stock);
+}
+
+.overprint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  padding: 8px 14px;
+  color: var(--stock);
+  /* A tint of the magenta rather than the full solid. The solid reads 3.3:1
+     against stock type once the screen is over it; a tint is an ordinary
+     press move and it clears the measure at 4.7. */
+  background: var(--mag-solid);
+  transform: translate3d(calc(var(--dx) * 0.6), calc(var(--dy) * 0.6), 0);
+}
+
+.runDone .runCity,
+.runDone .runVenue {
+  color: var(--ink2);
+}
+
+/* ------------------------------------------------------------------ *
+ * Plate 04 — the colophon.
+ * ------------------------------------------------------------------ */
+
+.colArt {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0.18;
+  z-index: 0;
+  -webkit-mask-image: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0) 72%
+  );
+  mask-image: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0) 72%
+  );
+}
+
+.colWord {
+  position: relative;
+  z-index: 1;
+  display: block;
+  margin: 0;
+  font-size: clamp(3.4rem, 20vw, 15rem);
+  font-weight: 400;
+  line-height: 0.9;
+  letter-spacing: 0.06em;
+  text-indent: 0.06em;
+  text-align: center;
+}
+
+/*
+ * The imprint.
+ *
+ * This used to be a three-column table sitting under a big word, which is a
+ * layout, not a plate. It is now the block a press sheet actually ends with:
+ * the address struck on in solid ink like a rubber stamp, and the rest of the
+ * particulars hanging off it in a ruled list. The stamp carries the ink
+ * separation, so the loudest, most findable thing on the plate is also the
+ * thing most obviously printed on this press.
+ */
+.imprint {
+  position: relative;
+  z-index: 1;
+  margin-top: clamp(40px, 7vh, 84px);
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: clamp(26px, 4vw, 56px);
+  align-items: start;
+}
+
+.stamp {
+  position: relative;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: clamp(20px, 3vw, 30px) clamp(20px, 3vw, 32px);
+  background: rgba(14, 7, 17, 0.66);
+  border: 1px solid rgba(244, 35, 139, 0.62);
+  min-width: 0;
+}
+
+/* The second impression of the stamp's rule, in the other ink, off register. */
+.stamp::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(47, 210, 242, 0.5);
+  pointer-events: none;
+  transform: translate3d(calc(var(--dx) * -0.7), calc(var(--dy) * -0.7), 0);
+}
+
+.stampKey {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--mag-lit);
+}
+
+.stampVal {
+  font-size: clamp(1.3rem, 3.6vw, 2.1rem);
+  line-height: 1.15;
+  color: var(--paper);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid rgba(237, 230, 236, 0.45);
+  padding-bottom: 4px;
+  align-self: flex-start;
+  transition: color 0.22s, border-color 0.22s;
+}
+
+@media (hover: hover) {
+  .stampVal:hover {
+    color: var(--cyan);
+    border-color: var(--cyan);
+  }
+}
+
+.particulars {
+  margin: 0;
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.particular {
+  display: grid;
+  grid-template-columns: clamp(96px, 12vw, 132px) minmax(0, 1fr);
+  gap: 8px clamp(14px, 2vw, 24px);
+  align-items: baseline;
+  padding: clamp(12px, 1.8vh, 18px) 0;
+  border-bottom: 1px solid rgba(198, 182, 202, 0.24);
+}
+
+.particular:first-child {
+  border-top: 1px solid rgba(198, 182, 202, 0.24);
+}
+
+.colKey {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink2);
+}
+
+.colVal {
+  margin: 0;
+  min-width: 0;
+  font-size: clamp(1.05rem, 2vw, 1.25rem);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.colVal .nav {
+  justify-content: flex-start;
+}
+
+.colVal .elsewhere {
+  align-items: flex-start;
+  gap: 0;
+}
+
+/* The colophon's copy of the way back. Same words as the hero's. */
+.colVal .docket {
+  min-height: 40px;
+  text-shadow: none;
+  font-size: 13px;
+}
+
+.colBar {
+  position: relative;
+  z-index: 1;
+  margin-top: clamp(34px, 6vh, 70px);
+}
+
+.colFoot {
+  position: relative;
+  z-index: 1;
+  margin: clamp(14px, 2.4vh, 26px) 0 6px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink2);
+}
+
+/* ------------------------------------------------------------------ *
+ * Narrow. The trim edges get busy on a phone, so the furniture thins out
+ * rather than shrinking to illegibility.
+ * ------------------------------------------------------------------ */
+
+@media (max-width: 900px) {
+  .imprint {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .proof {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: clamp(52px, 11vw, 72px);
+  }
+
+  .frameWide,
+  .frameSquare,
+  .frameTall {
+    aspect-ratio: 4 / 3;
+    align-self: stretch;
+    margin-top: 0;
+  }
+
+  .frameSquare {
+    aspect-ratio: 1 / 1;
+  }
+}
+
+@media (max-width: 720px) {
+  /* The densitometer is the first thing to go: it is a read, not a control. */
+  .density {
+    display: none;
+  }
+
+  /*
+   * What is left in the duct is the lever and the trough, and the trough is
+   * the graphic — the whole of the position readout on a sheet with no clock
+   * on it. The lever gives up everything it can that is not the words: the
+   * duct's own side margins come in, the gap closes, the tracking tightens
+   * again. At 375 that is a hundred and ninety pixels of run instead of a
+   * hundred and sixty-seven.
+   */
+  .duct {
+    gap: 10px;
+    padding-left: calc(12px + env(safe-area-inset-left, 0px));
+    padding-right: calc(12px + env(safe-area-inset-right, 0px));
+  }
+
+  .lever {
+    letter-spacing: 0.08em;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  /* A trough you are going to put a thumb on. Fourteen pixels is a
+     desktop hairline; the ink in it has to be findable at arm's length. */
+  .rail {
+    height: 18px;
+  }
+
+  .lane {
+    height: 5px;
+  }
+
+  .laneOver {
+    top: 5px;
+    height: 6px;
+  }
+
+  .railCells {
+    background-image: repeating-linear-gradient(
+      90deg,
+      rgba(210, 196, 214, 0.22) 0 1px,
+      rgba(210, 196, 214, 0) 1px 16px
+    );
+  }
+
+  .headMark {
+    left: -7px;
+    width: 14px;
+    height: 14px;
+    margin-top: -7px;
+  }
+}
+
+@media (max-width: 640px) {
+  :global(html) {
+    --duct-bar: 58px;
+  }
+
+  /* The grippers thin to a hairline rather than crowding the measure. */
+  .feed {
+    width: 7px;
+  }
+
+  .plate {
+    --pad-x: clamp(20px, 5vw, 34px);
+    --pad-y: clamp(72px, 11vh, 110px);
+  }
+
+  /* The hero trims tight to the window even on a phone; it must come after
+     the .plate override above or it loses the cascade to it. */
+  .pHero {
+    --pad-x: 16px;
+    --pad-y: 18px;
+  }
+
+  .labelDim {
+    display: none;
+  }
+
+  /* ---------------------------------------------------------------- *
+   * The hero, recomposed for a tall sheet.
+   *
+   * At 1280 the hero is a landscape plate and the lockup belongs in the
+   * middle of it. At 375 that same rule produced a wordmark stranded in
+   * the centre of a very tall dark rectangle with two hundred pixels of
+   * nothing above it and two hundred below.
+   *
+   * A tall sheet is a different composition. The type block drops to the
+   * foot of the window, just clear of the links, and the whole upper two
+   * thirds is given to the photograph — which is where the picture's
+   * subject actually is, the blindfold and the hands. Nothing is added
+   * and nothing is dropped; the same four things are stacked the way a
+   * portrait sheet stacks them. The dead space stops being dead because
+   * the picture is what is in it.
+   * ---------------------------------------------------------------- */
+
+  .heroGrid {
+    gap: clamp(10px, 1.6vh, 20px);
+  }
+
+  .heroMid {
+    justify-content: flex-end;
+    padding-bottom: clamp(14px, 3.4vh, 34px);
+  }
+
+  /* The flood follows the type down, and tightens onto it: over the dark
+     lower half of the picture it has far less to do than it did in the
+     middle, where the flash is. */
+  .heroMid::before {
+    top: -22%;
+    bottom: -26%;
+    background: radial-gradient(
+      68% 58% at 50% 62%,
+      rgba(14, 7, 17, 0.82) 0%,
+      rgba(14, 7, 17, 0.52) 54%,
+      rgba(14, 7, 17, 0) 100%
+    );
+  }
+
+  /*
+   * Set to the measure, not to a share of the window. TANGENTS is nine
+   * letters and the tracking is part of its width, so the size that fills
+   * a 375 sheet edge to edge is arrived at by taking the tracking down
+   * first and then asking for as much as is left. Capped in rem as well,
+   * so a 640 phablet does not get a wordmark taller than its own margins.
+   */
+  .wordmark {
+    font-size: min(15vw, 5.6rem);
+    letter-spacing: 0.035em;
+    text-indent: 0.035em;
+  }
+
+  .caption {
+    font-size: 0.95rem;
+    gap: 12px;
+  }
+
+  .heroBot {
+    grid-template-columns: 1fr;
+    justify-items: start;
+    gap: 6px;
+  }
+
+  .nav {
+    justify-content: flex-start;
+    row-gap: 6px;
+  }
+
+  /* The prototype dropped the fourth link on a phone because it was a hero
+     with nowhere to go. This sheet has a colophon, so the link wraps instead
+     of disappearing. */
+
+  .indexArt {
+    display: none;
+  }
+
+  /*
+   * The index keeps its leader.
+   *
+   * It used to be dropped on a phone, which left a track title and a
+   * running time at opposite ends of a 340px line with nothing joining
+   * them — the one job the leader has. It is kept, given a floor of
+   * eighteen pixels so it never degenerates into two dots, and the title
+   * is allowed to take only what it needs.
+   */
+  .row {
+    grid-template-columns: auto minmax(0, auto) minmax(18px, 1fr) auto;
+    gap: 0 10px;
+  }
+
+  .rowTitle {
+    font-size: clamp(1.15rem, 5.6vw, 1.7rem);
+  }
+
+  /*
+   * Six to nine are ruled in but not set, and on a phone four full-height
+   * empty rows is a hundred and eighty pixels of the sheet spent saying
+   * nothing four times. They keep their rule and their numeral and give
+   * back the rest.
+   */
+  .rowUnset {
+    padding: 7px 0;
+  }
+
+  .rowUnset .rowN {
+    font-size: 0.95rem;
+  }
+
+  .indexFoot {
+    letter-spacing: 0.12em;
+    line-height: 1.5;
+  }
+
+  .runHead {
+    display: none;
+  }
+
+  .runRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "date   status"
+      "city   status"
+      "venue  venue";
+    gap: 4px 14px;
+    align-items: baseline;
+  }
+
+  .runStatus {
+    grid-area: status;
+    align-self: center;
+    justify-self: end;
+  }
+
+  .runVenue {
+    margin-top: 6px;
+  }
+
+  .imprint {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .elsewhere {
+    align-items: flex-start;
+  }
+
+  /*
+   * The particulars stay a ruled list with the key over its value, which is
+   * how a narrow sheet folds a two-column table — but the four off-site links
+   * have to come back onto one line inside it. Wrapped, the fourth one landed
+   * alone at the left margin in the same caps, at the same size, on the same
+   * rule as the keys above it, and read as another key.
+   */
+  .particular {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: 14px 0;
+  }
+
+  .colVal .nav {
+    gap: 0 clamp(10px, 3.4vw, 16px);
+  }
+
+  .colVal .nav a,
+  .colVal .navUnset {
+    font-size: 12px;
+    letter-spacing: 0.14em;
+  }
+
+  /* The last word on the sheet, set to the measure the way the first one is.
+     Nudged down off the trim rule: at 0.9 line height a Didot cap stands
+     proud of its own line box, and at this size that put the rule through
+     the letters rather than above them. */
+  .colWord {
+    font-size: min(25vw, 9rem);
+    margin-top: 6px;
+  }
+
+  /* The control strip is a measuring device; on a phone it was a row of chips
+     in the corner. It spans the plate. */
+  .patch {
+    width: 8.2vw;
+  }
+
+  .patchOver {
+    width: 11vw;
+  }
+
+  .target {
+    width: 14px;
+    height: 14px;
+    margin: -7px;
+  }
+
+  .target::before {
+    top: -5px;
+    height: calc(100% + 10px);
+  }
+
+  .target::after {
+    left: -5px;
+    width: calc(100% + 10px);
+  }
+
+  /*
+   * The two photographs that are only ever a ground — the run list's and
+   * the colophon's, at 0.24 and 0.18 — stop being re-filtered.
+   *
+   * They carry the same ink filter as the pictures you are meant to look
+   * at, which on a phone means four more full-plate filtered layers
+   * re-rendered whenever the rounded ink weight moves, for a difference
+   * of about two levels behind a paragraph. They keep the two inks and
+   * the separation; they give up the filter. The index's own ground is
+   * already gone at this width.
+   */
+  .runArt .flat,
+  .colArt .flat {
+    filter: none;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Short. A phone on its side is about 812 by 375, and every vertical
+ * measurement on the hero was written for a window twice that tall.
+ *
+ * The wordmark is capped against the height as well as the width, the
+ * furniture that is there to be read on a tall sheet stands down, and the
+ * duct gives back six pixels — at 375 of window it was taking a sixth of
+ * the screen.
+ * ------------------------------------------------------------------ */
+
+@media (max-height: 560px) and (orientation: landscape) {
+  :global(html) {
+    --duct-bar: 52px;
+  }
+
+  .pHero {
+    --pad-y: 12px;
+  }
+
+  .heroGrid {
+    gap: 8px;
+  }
+
+  .wordmark {
+    font-size: min(11vw, 21vh);
+  }
+
+  .caption {
+    font-size: 0.85rem;
+  }
+
+  /* 44px of tap target in a 375px window, three times over, is most of the
+     foot margin. They stay tappable at 38, which is what the rest of the
+     furniture on a landscape phone is. */
+  .docket,
+  .nav a,
+  .navUnset {
+    min-height: 38px;
+  }
+
+  .cueLabel {
+    display: none;
+  }
+
+  .lever {
+    height: 38px;
+  }
+
+  .density {
+    display: none;
+  }
+}
+
+/*
+ * The press keeps turning, but gently.
+ *
+ * The --sheet factor has to stay in here. Without it a reduced-motion visitor
+ * gets the reading plates printed through the full fixed screen, which is the
+ * exact problem this pass exists to fix — and with the angles held still they
+ * never even get the crossing that would lift it.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .screen {
+    opacity: calc(
+      (0.5 - var(--focus) * (0.34 + var(--dens) * 0.1)) *
+        (1 - var(--sheet) * 0.78)
+    );
+  }
+
+  .impress {
+    opacity: calc(var(--impress) * 0.28);
+  }
+
+  .grain {
+    opacity: calc((1 - var(--reg) * 0.5) * 0.8);
+  }
+
+  /*
+   * The scroll set piece resolves to its settled state: --slew is already held
+   * at zero by the frame loop, and the plates arrive square. The duct stays
+   * fully usable — the run still prints into the trough and the head still
+   * rides it — it simply does not shimmer.
+   */
+  .densPatch {
+    transform: scaleY(calc(0.82 + var(--heat) * 0.18));
+  }
+
+  .wet {
+    opacity: 0.4;
+  }
+}

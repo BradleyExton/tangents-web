@@ -1,150 +1,189 @@
+/*
+ * The chooser. Its whole job is to not compete with the four. Near-monochrome,
+ * one typeface, no motion, no photograph. It should read like the label on the
+ * outside of the box.
+ */
+
 .page {
-  --background: #fafafa;
-  --foreground: #fff;
-
-  --text-primary: #000;
-  --text-secondary: #666;
-
-  --button-primary-hover: #383838;
-  --button-secondary-hover: #f2f2f2;
-  --button-secondary-border: #ebebeb;
-
+  min-height: 100dvh;
   display: flex;
-  flex: 1;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-geist-sans);
-  background-color: var(--background);
-}
-
-.main {
-  display: flex;
-  flex: 1;
-  width: 100%;
-  max-width: 800px;
-  flex-direction: column;
-  align-items: flex-start;
   justify-content: space-between;
-  background-color: var(--foreground);
-  padding: 120px 60px;
+  gap: 48px;
+  padding: clamp(20px, 4vw, 56px);
+  background: #0e0e0e;
+  color: #d6d6d6;
+  font-family: ui-monospace, Menlo, "SF Mono", Consolas, monospace;
 }
 
-.intro {
+.head {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-  gap: 24px;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 20px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #262626;
+  padding-bottom: clamp(14px, 2.4vw, 22px);
 }
 
-.intro h1 {
-  max-width: 320px;
-  font-size: 40px;
-  font-weight: 600;
-  line-height: 48px;
-  letter-spacing: -2.4px;
-  text-wrap: balance;
-  color: var(--text-primary);
+.mark {
+  font-size: clamp(0.9rem, 2vw, 1.05rem);
+  letter-spacing: 0.46em;
+  text-indent: 0.46em;
+  text-transform: uppercase;
+  color: #f2f2f2;
+  margin: 0;
+  font-weight: 400;
 }
 
-.intro p {
-  max-width: 440px;
-  font-size: 18px;
-  line-height: 32px;
-  text-wrap: balance;
-  color: var(--text-secondary);
+.sub {
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: #6e6e6e;
 }
 
-.intro a {
-  font-weight: 500;
-  color: var(--text-primary);
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid #262626;
 }
 
-.ctas {
+.item {
+  border-bottom: 1px solid #262626;
+}
+
+.link {
+  display: grid;
+  grid-template-columns: 3ch 1fr auto;
+  align-items: baseline;
+  gap: clamp(12px, 3vw, 32px);
+  padding: clamp(16px, 3vh, 26px) 2px;
+  text-decoration: none;
+  color: inherit;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.link:hover,
+.link:focus-visible {
+  background: #171717;
+  color: #ffffff;
+  outline: none;
+}
+
+.link:focus-visible {
+  outline: 1px solid #6e6e6e;
+  outline-offset: -1px;
+}
+
+.n {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #6e6e6e;
+}
+
+.name {
+  font-size: clamp(1.1rem, 3.4vw, 1.6rem);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+.note {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: #7d7d7d;
+  text-align: right;
+  max-width: 46ch;
+}
+
+/* Colourway trials. Deliberately quieter than the four. */
+.variants {
   display: flex;
-  flex-direction: row;
-  width: 100%;
-  max-width: 440px;
-  gap: 16px;
-  font-size: 14px;
+  align-items: baseline;
+  gap: clamp(12px, 3vw, 32px);
+  flex-wrap: wrap;
+  margin-top: -12px;
 }
 
-.ctas a {
+.variantsLabel {
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: #5a5a5a;
+}
+
+.variantList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 40px;
-  padding: 0 16px;
-  border-radius: 128px;
-  border: 1px solid transparent;
-  transition: 0.2s;
-  cursor: pointer;
-  width: fit-content;
-  font-weight: 500;
+  flex-wrap: wrap;
+  gap: clamp(12px, 3vw, 32px);
 }
 
-a.primary {
-  background: var(--text-primary);
-  color: var(--background);
-  gap: 8px;
+.variantLink {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 2px;
+  text-decoration: none;
+  color: #8a8a8a;
+  transition: color 0.15s;
 }
 
-a.secondary {
-  border-color: var(--button-secondary-border);
+.variantLink:hover,
+.variantLink:focus-visible {
+  color: #e4e4e4;
+  outline: none;
 }
 
-/* Enable hover only on non-touch devices */
-@media (hover: hover) and (pointer: fine) {
-  a.primary:hover {
-    background: var(--button-primary-hover);
-    border-color: transparent;
-  }
-
-  a.secondary:hover {
-    background: var(--button-secondary-hover);
-    border-color: transparent;
-  }
+.variantLink:focus-visible {
+  outline: 1px solid #6e6e6e;
+  outline-offset: 3px;
 }
 
-@media (max-width: 600px) {
-  .main {
-    padding: 48px 24px;
-  }
+.variantName {
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
 
-  .intro {
-    gap: 16px;
-  }
+.variantNote {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #6e6e6e;
+}
 
-  .intro h1 {
-    font-size: 32px;
-    line-height: 40px;
-    letter-spacing: -1.92px;
+@media (max-width: 640px) {
+  .variantLink {
+    flex-direction: column;
+    gap: 4px;
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  .logo {
-    filter: invert();
-  }
-
-  .page {
-    --background: #000;
-    --foreground: #000;
-
-    --text-primary: #ededed;
-    --text-secondary: #999;
-
-    --button-primary-hover: #ccc;
-    --button-secondary-hover: #1a1a1a;
-    --button-secondary-border: #1a1a1a;
-  }
+.foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  border-top: 1px solid #262626;
+  padding-top: clamp(14px, 2.4vw, 22px);
+  font-size: 10px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: #6e6e6e;
 }
 
-.code {
-  font-family: var(--font-geist-mono);
-  font-size: 0.9em;
-  background: color-mix(in srgb, currentColor 8%, transparent);
-  padding: 0.1em 0.4em;
-  border-radius: 6px;
+@media (max-width: 640px) {
+  .link {
+    grid-template-columns: 3ch 1fr;
+    row-gap: 6px;
+  }
+
+  .note {
+    grid-column: 2;
+    text-align: left;
+  }
 }

@@ -1,0 +1,1642 @@
+/*
+ * FLASH — a dark room lit only by the camera.
+ *
+ * One rule runs the whole page: nothing is lit until a bulb fires on it. Every
+ * exposable element carries two numbers, written from the frame loop:
+ *
+ *   --fl-e   exposure. 1 at the instant the bulb fires, decaying to 0, which is
+ *            not darkness but the cooled cyanotype ghost. Text at 0 is
+ *            #7a88b4 on #04060f — 5.6:1, readable, which is the point.
+ *   --fl-f   the flash transient. 1 for about a sixth of a second: the bloom,
+ *            the halation, the glimpse of what was behind the subject.
+ *
+ * A section's own whiteout — which only rises when two of its bulbs come round
+ * on the same count — is not a variable. It is .flare, one leaf element per
+ * section, and the rig writes an opacity straight onto it. A custom property on
+ * a section is a style resolution for every node inside that section, once a
+ * frame; measured, the three of them cost 0.44 ms a frame on a laptop.
+ *
+ * Two more, and these are about the visitor rather than the count:
+ *
+ *   --fl-p   how near this lamp is to the light plane hanging in the viewport.
+ *            0 at rest and whenever the page is still; it is scrolling that
+ *            moves the plane through the room.
+ *   --fl-d   the same thing signed, -1 above to +1 below, so a print can be
+ *            raked by a light travelling over it and can sit at its own depth.
+ *
+ * The transport at the edge of the page and the focal-plane blade a section
+ * arrives behind are both written as transforms straight onto their own
+ * elements rather than through variables, because a custom property on a
+ * section is a style resolution for everything inside it, once a frame.
+ *
+ * The defaults declared on .room are the lit state, so a visitor with no
+ * JavaScript, or with prefers-reduced-motion, gets the whole page simply lit.
+ *
+ * Contrast, everywhere, is against what is actually behind the type at that
+ * moment, not against the flat night ground:
+ *
+ *   the hero    a light meter runs alongside the canvas (see Stage.tsx) and
+ *               solves the three burns below for the least darkness that keeps
+ *               magnesium type at 4.5:1. The wordmark is exempt and flips
+ *               polarity instead.
+ *   the wash    the page-wide flash is capped for coincidences, and only goes
+ *               to full when every lamp on the page is struck with it.
+ *   the plates  no caption sits on a photograph any more. Frame numbers went to
+ *               the rebate; the row shots are held under the alpha at which a
+ *               blown highlight still clears 4.5:1 against the type over it,
+ *               and that type brightens on the same variable the shot does.
+ */
+
+:global(body) {
+  background: #04060f;
+  overscroll-behavior-y: none;
+}
+
+.room {
+  --night: #04060f;
+  --mag: #fffcf2;
+  --cyan: #2e4ea8;
+  --dust: #8d93a8;
+  /* The cooled ghost. Deliberately a lifted cyanotype, not the pure one:
+     #2e4ea8 on #04060f is 2.2:1 and unreadable. This is 5.6:1. */
+  --ghost: #7a88b4;
+
+  --fl-e: 1;
+  --fl-f: 0;
+  /* Nearness to the light plane, and the signed version of it. Written per
+     lamp by the rig while it is on screen; zero everywhere else, which is why
+     both defaults are inert. */
+  --fl-p: 0;
+  --fl-d: 0;
+
+  /* The film runs down the left edge on a desktop and across the foot on a
+     phone, and the room is inset by exactly as much as it takes. Nothing on the
+     page is ever underneath it, so the contrast solved in the hero and the
+     ratios solved for the sections all still stand. */
+  --railW: 0px;
+  --railH: 0px;
+  padding-left: var(--railW);
+  padding-bottom: var(--railH);
+
+  position: relative;
+  background: var(--night);
+  color: var(--mag);
+  font-family: Copperplate, "Copperplate Gothic Light", "Copperplate Gothic Bold",
+    Optima, "Palatino Linotype", Palatino, Georgia, serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+  /* A tap on a control in a dark room should not put a light grey box round it
+     for a tenth of a second. The focus ring is the feedback. */
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* A thumb landing on a control should press it, not start selecting the word
+   inside it. Type is left selectable; only the things you hit are not. */
+.play,
+.deeper,
+.ways,
+.nav a,
+.nav .unset {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ── keyboard ────────────────────────────────────────────────────── */
+
+/* The ring has to read on a blown highlight as well as on the night ground, so
+   it is a magnesium outline sitting on its own night-coloured shadow. */
+.room a:focus-visible,
+.room button:focus-visible,
+.room [tabindex]:focus-visible {
+  outline: 2px solid var(--mag);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px rgba(4, 6, 15, 0.92), 0 0 22px rgba(4, 6, 15, 0.8);
+}
+
+/* Tabbing into a section the bulbs have not reached yet must not leave the
+   focus ring floating in the dark. The rig strikes the lamp as well; this is
+   the frame before it lands, and the answer with JavaScript off. */
+.room[data-dark="1"] .lamp:not([data-lit]):focus-within {
+  opacity: 1;
+}
+
+.skip {
+  position: fixed;
+  top: 10px;
+  left: calc(var(--railW) + 10px);
+  z-index: 90;
+  transform: translateY(-200%);
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 18px;
+  background: var(--night);
+  color: var(--mag);
+  border: 1px solid var(--mag);
+  font-size: 10px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.skip:focus-visible {
+  transform: none;
+}
+
+/* Announced, never drawn. */
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── the room itself ─────────────────────────────────────────────── */
+
+/* One page-wide wash, driven only by coincidences and by the record arriving.
+   Kept low and infrequent on purpose — a full-frame white strobe is a hazard,
+   not a mood. */
+.wash {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  background: var(--mag);
+  mix-blend-mode: screen;
+  opacity: 0;
+  will-change: opacity;
+}
+
+.grain {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+  opacity: 0.28;
+  background-image: radial-gradient(circle at 1px 1px, rgba(255, 252, 242, 0.2) 0.5px, transparent 0.5px);
+  background-size: 3px 3px;
+}
+
+/* ── the hero ────────────────────────────────────────────────────── */
+
+/*
+ * The room, one screenful of it.
+ *
+ * svh, not dvh. dvh is the honest answer to "how tall is the viewport right
+ * now", and on a phone that is the wrong question: the URL bar slides away as
+ * you scroll and dvh follows it, so the hero would be relaid out mid-flick —
+ * and this hero contains a canvas with a ResizeObserver on it, which means a
+ * full rebuild, three light-meter grids re-measured off the photographs, and
+ * the room re-exposed from scratch, every time the chrome moves. svh is the
+ * height with the chrome showing: correct on arrival, and it never moves.
+ * When the bar does slide away the next section shows at the foot, which is an
+ * invitation rather than a fault.
+ *
+ * min-height gives the room somewhere to be on a short window, but never more
+ * than there is — a phone on its side is 375 tall and a 520px hero would put
+ * the play control underneath the film.
+ */
+.stage {
+  position: relative;
+  height: calc(100vh - var(--railH));
+  height: calc(100svh - var(--railH));
+  min-height: 520px;
+  min-height: min(520px, calc(100svh - var(--railH)));
+  overflow: hidden;
+  background: var(--night);
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 1;
+}
+
+.fog {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(115% 90% at 50% 46%, rgba(4, 6, 15, 0) 30%, rgba(4, 6, 15, 0.88) 100%);
+}
+
+/* ── the burns ───────────────────────────────────────────────────── */
+
+/*
+ * Three feathered scrims between the exposures and the type. Their opacity is
+ * written every frame by the light meter in Stage.tsx and is zero unless a bulb
+ * has actually put light on that patch — most of the time none of them exist.
+ * They are shaped so the type sits in the part that is at full strength and the
+ * edge falls away over most of the frame: a burned-down corner of a print, not
+ * a card laid over the room.
+ */
+.burnT,
+.burnB {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+}
+
+.burnT {
+  top: 0;
+  height: 48%;
+  background: linear-gradient(
+    180deg,
+    rgb(4, 6, 15) 0%,
+    rgb(4, 6, 15) 24%,
+    rgba(4, 6, 15, 0.55) 56%,
+    rgba(4, 6, 15, 0) 100%
+  );
+}
+
+.burnB {
+  bottom: 0;
+  height: 54%;
+  background: linear-gradient(
+    0deg,
+    rgb(4, 6, 15) 0%,
+    rgb(4, 6, 15) 30%,
+    rgba(4, 6, 15, 0.55) 62%,
+    rgba(4, 6, 15, 0) 100%
+  );
+}
+
+.ui {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding: clamp(18px, 3vw, 44px);
+  pointer-events: none;
+}
+
+.ui button,
+.ui a {
+  pointer-events: auto;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.bot {
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.lbl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 10px;
+  letter-spacing: 0.46em;
+  text-transform: uppercase;
+  color: var(--mag);
+}
+
+/* Magnesium, not dust. Measured: dust needs the room behind it under L 0.024
+   to hold 4.5:1, which would mean burning the corners nearly to black. Nothing
+   in the hero is tinted down — the hierarchy is carried by size and tracking,
+   and the room keeps its light. */
+.lblThin {
+  letter-spacing: 0.34em;
+  font-size: 9px;
+}
+
+/* Back to the chooser, from the top of the room as well as the bottom of it. */
+.ways {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 15px;
+  border: 1px solid rgba(255, 252, 242, 0.34);
+  color: var(--mag);
+  font-size: 10px;
+  letter-spacing: 0.4em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.ways:hover,
+.ways:focus-visible {
+  border-color: var(--mag);
+  background: rgba(255, 252, 242, 0.09);
+}
+
+/* A left-pointing chevron, drawn rather than typed. */
+.waysArrow {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-left: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  gap: clamp(12px, 2.4vh, 26px);
+}
+
+.wordWrap {
+  position: relative;
+}
+
+/*
+ * The wordmark's own burn — a wide, shallow oval, and a far gentler one than
+ * the caption's, because display type only has to clear 3:1. Off entirely
+ * whenever the word has gone to a hole in the light.
+ */
+.burnW {
+  position: absolute;
+  inset: -160% -45%;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+  background: radial-gradient(
+    closest-side,
+    rgb(4, 6, 15) 0%,
+    rgb(4, 6, 15) 55%,
+    rgba(4, 6, 15, 0.58) 78%,
+    rgba(4, 6, 15, 0) 100%
+  );
+}
+
+.word {
+  margin: 0;
+  font-weight: 400;
+  font-size: clamp(1.6rem, 7.6vw, 6.2rem);
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
+  line-height: 1;
+  color: var(--mag);
+  white-space: nowrap;
+  text-shadow: 0 0 30px rgba(4, 6, 15, 0.95), 0 0 90px rgba(4, 6, 15, 0.9);
+  /* No transition. A colour tweening between magnesium and night spends its
+     hundred milliseconds at a grey that is neither, and the light meter has
+     already decided which of the two is the readable one. */
+}
+
+/* Two bulbs together and the word is no longer lit — it is a hole in the light. */
+.blown {
+  color: var(--night);
+  text-shadow: 0 0 26px rgba(255, 252, 242, 0.95), 0 0 70px rgba(255, 252, 242, 0.6);
+}
+
+/* The caption and the way down share one burn, so they are one box. */
+.capWrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(14px, 3.4vh, 32px);
+  margin-bottom: clamp(18px, 4vh, 36px);
+}
+
+/*
+ * The soft oval. Inflated well past the type on both axes so the whole caption
+ * stack — ends of the line included — sits inside the part of the gradient that
+ * is at full strength, and the falloff has the rest of the frame to disappear
+ * in. The solver assumes it gets at least 0.92 of the element's opacity where
+ * the type is; this geometry is what makes that true.
+ */
+.burnM {
+  position: absolute;
+  inset: -120% -80%;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+  background: radial-gradient(
+    closest-side,
+    rgb(4, 6, 15) 0%,
+    rgb(4, 6, 15) 55%,
+    rgba(4, 6, 15, 0.6) 76%,
+    rgba(4, 6, 15, 0) 100%
+  );
+}
+
+.cap {
+  margin: 0;
+  font-size: 10px;
+  letter-spacing: 0.42em;
+  text-transform: uppercase;
+  color: var(--mag);
+  text-align: center;
+  text-shadow: 0 1px 16px rgba(4, 6, 15, 0.98), 0 0 44px rgba(4, 6, 15, 0.92);
+}
+
+/*
+ * "Further into the room" used to be dust-grey text with no box, sitting in the
+ * one part of the frame the vignette does not protect, and it disappeared. It
+ * is now a shutter-release: magnesium, a real border, a 44px target, and the
+ * descender line hangs below the box instead of holding it up.
+ */
+.deeper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 22px;
+  font-size: 11px;
+  letter-spacing: 0.36em;
+  text-indent: 0.36em;
+  text-transform: uppercase;
+  color: var(--mag);
+  text-decoration: none;
+  border: 1px solid rgba(255, 252, 242, 0.38);
+  text-shadow: 0 1px 14px rgba(4, 6, 15, 0.95);
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.deeper::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1px;
+  height: clamp(14px, 3.6vh, 34px);
+  background: linear-gradient(rgba(255, 252, 242, 0.75), rgba(255, 252, 242, 0));
+}
+
+.deeper:hover,
+.deeper:focus-visible {
+  border-color: var(--mag);
+  background: rgba(255, 252, 242, 0.1);
+}
+
+.play {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--mag);
+  border: 1px solid rgba(255, 252, 242, 0.34);
+  padding: 0 20px;
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.4em;
+  text-transform: uppercase;
+  transition: border-color 0.2s, color 0.2s, background-color 0.2s;
+}
+
+.play:hover,
+.play:focus-visible {
+  border-color: var(--mag);
+  background: rgba(255, 252, 242, 0.07);
+  outline: none;
+}
+
+.bulb {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dust);
+  box-shadow: 0 0 0 0 rgba(255, 252, 242, 0);
+  transition: background-color 0.2s, box-shadow 0.2s;
+}
+
+.on .bulb {
+  background: var(--mag);
+  box-shadow: 0 0 14px 2px rgba(255, 252, 242, 0.7);
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(4px, 1.6vw, 22px);
+  flex-wrap: wrap;
+}
+
+.nav a,
+.nav .unset {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  font-size: 10px;
+  letter-spacing: 0.4em;
+  text-transform: uppercase;
+}
+
+/* 44px is for things you can hit. The unresolved ones are not hittable, and
+   stretching them just pulls the rebate line away from the word. */
+.nav a {
+  min-height: 44px;
+  color: var(--mag);
+  /* Underlined on the text rather than on the box, so a solid rule and the
+     unresolved dotted one below sit on exactly the same line however tall the
+     hit area is. */
+  text-decoration: underline solid rgba(255, 252, 242, 0.4);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 6px;
+  transition: text-decoration-color 0.2s;
+}
+
+.nav a:hover,
+.nav a:focus-visible {
+  text-decoration-color: var(--mag);
+}
+
+/*
+ * A link the band has not given us yet. It has to look unlike the ones that
+ * work, and it must not be clickable — a dotted rebate line and a printer's
+ * degree mark, which is a statement about this sheet and not about the band.
+ * Every section that shows one also prints the legend below.
+ *
+ * It sets no colour of its own. Colour is the one lever that would put it out
+ * of reach of whatever grade its context is running — in the dates it has to
+ * keep tracking .exposedDim while a photograph flares behind the row, and in
+ * the hero it has to stay magnesium so no burn has to go darker for it.
+ */
+.unset {
+  text-decoration: underline dotted currentColor;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 6px;
+  cursor: default;
+}
+
+.unset::after {
+  content: "\00B0";
+  margin-left: 0.35em;
+  font-size: 1.3em;
+  line-height: 0;
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: clamp(16px, 3vh, 28px) 0 0;
+  font-size: 9px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+}
+
+.legendMark {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+/* ── the transport: the film down the edge of the page ───────────── */
+
+/*
+ * A strip of stock, not a widget. Sprocket holes down both edges, a shutter at
+ * the head, a take-up spool at the foot, and a gate travelling between them.
+ * It is fixed to the edge of the viewport and the room is inset by its width,
+ * so it never crosses a line of type — which is the whole reason the contrast
+ * pass in the hero and the ratios in the sections are untouched by it.
+ *
+ * There is not a digit anywhere on it. Position is the length of film that has
+ * been taken up, which is what film has always used to say the same thing.
+ */
+.rail {
+  --beat: 0;
+  position: fixed;
+  z-index: 50;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--railW);
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(90deg, rgba(2, 3, 9, 0.98), rgba(10, 13, 30, 0.96));
+  border-right: 1px solid rgba(122, 136, 180, 0.26);
+  /* A finger dragging film should not select it or flash a highlight over it. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The shutter. Closed is a filled aperture; open is a hole with a rim. */
+.railShutter {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 56px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid rgba(122, 136, 180, 0.26);
+  color: var(--mag);
+  cursor: pointer;
+}
+
+.railIris {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 252, 242, 0.55);
+  transition: border-color 0.2s;
+}
+
+.railIris::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--mag);
+  box-shadow: 0 0 0 0 rgba(255, 252, 242, 0);
+  transition: background-color 0.22s, box-shadow 0.22s, inset 0.22s;
+}
+
+/* Open: the blades are out of the way and the aperture is a ring. */
+.railOpen .railIris {
+  border-color: var(--mag);
+}
+
+.railOpen .railIris::after {
+  background: transparent;
+  box-shadow:
+    inset 0 0 0 2px var(--mag),
+    0 0 calc(6px + var(--beat) * 16px) rgba(255, 252, 242, calc(0.3 + var(--beat) * 0.55));
+}
+
+.railShutter:hover .railIris,
+.railShutter:focus-visible .railIris {
+  border-color: var(--mag);
+}
+
+/* The strip. It is the slider, and it is the whole length of the rail. */
+.railStrip {
+  position: relative;
+  flex: 1;
+  min-height: 80px;
+  overflow: clip;
+  cursor: pointer;
+  touch-action: none;
+}
+
+/* Clear stock: frame lines, and nothing developed. This is the whole strip at
+   rest, which is what film looks like before it has been anywhere. */
+.railStock {
+  position: absolute;
+  inset: 0 13px;
+  background-image:
+    repeating-linear-gradient(180deg, rgba(122, 136, 180, 0.2) 0 1px, transparent 1px 30px),
+    linear-gradient(90deg, rgba(122, 136, 180, 0.04), rgba(122, 136, 180, 0.1), rgba(122, 136, 180, 0.04));
+}
+
+/* The length that has been taken up — developed, and cooling as it goes down
+   the reel. Clipped to the position by the frame loop. */
+.railRun {
+  position: absolute;
+  inset: 0 13px;
+  clip-path: inset(0 0 100% 0);
+  will-change: clip-path;
+  background-image:
+    repeating-linear-gradient(180deg, rgba(2, 3, 9, 0.9) 0 2px, transparent 2px 30px),
+    linear-gradient(180deg, rgba(255, 252, 242, 0.42), rgba(46, 78, 168, 0.5) 70%, rgba(46, 78, 168, 0.34));
+}
+
+/* The perforations, and the only thing on the page that says outright how fast
+   the stock is going through. It never stops; it is a crawl at rest. */
+.railPerf {
+  position: absolute;
+  inset: -16px 0;
+  pointer-events: none;
+  will-change: transform;
+  background-image:
+    repeating-linear-gradient(180deg, rgba(255, 252, 242, 0.32) 0 7px, transparent 7px 16px),
+    repeating-linear-gradient(180deg, rgba(255, 252, 242, 0.32) 0 7px, transparent 7px 16px);
+  background-size: 6px 16px, 6px 16px;
+  background-position: 3px 0, calc(100% - 3px) 0;
+  background-repeat: repeat-y, repeat-y;
+}
+
+/* The gate: a bar across the film with a blade above it, and it beats. */
+.railGate {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.railGate::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  top: -1px;
+  height: 2px;
+  background: var(--mag);
+  box-shadow: 0 0 calc(4px + var(--beat) * 15px) rgba(255, 252, 242, calc(0.35 + var(--beat) * 0.5));
+}
+
+/* The light spilling round the gate. It has to be a band rather than a marker
+   with a point on it: the strip is clipped at both ends, and a pointer would be
+   cut in half at the head of the film and again at the foot of it. */
+.railGate::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -7px;
+  height: 14px;
+  opacity: calc(0.35 + var(--beat) * 0.65);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 252, 242, 0) 0%,
+    rgba(255, 252, 242, 0.3) 50%,
+    rgba(255, 252, 242, 0) 100%
+  );
+}
+
+/* The take-up spool. It turns slowly at rest and hard with the record. */
+.railSpool {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-top: 1px solid rgba(122, 136, 180, 0.26);
+}
+
+/* A reel: a rim, six spokes and a core. It is the one part of the transport
+   that says which way time is going without saying how much of it there is. */
+.railHub {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(122, 136, 180, 0.55);
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(122, 136, 180, 0.55) 0deg 4deg,
+    transparent 4deg 60deg
+  );
+  will-change: transform;
+}
+
+.railHub::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: var(--night);
+  border: 1px solid rgba(122, 136, 180, 0.5);
+}
+
+/* ── the focal-plane blade a section arrives behind ──────────────── */
+
+/*
+ * Rendered open. A page with no JavaScript, and anyone who has asked for less
+ * motion, never sees it — the rig closes it before the first paint, and only
+ * for a section that has not been exposed yet, so it can reveal and never hide.
+ */
+.shutter {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: clip;
+}
+
+.shutterBlade {
+  position: absolute;
+  inset: 0;
+  background: var(--night);
+  transform: translate3d(0, 100%, 0);
+  will-change: transform;
+}
+
+/* The slit itself — the leading edge of the blade, which is the only part of a
+   focal-plane shutter you ever actually see. */
+.shutterSlit {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2px;
+  height: 2px;
+  opacity: 0;
+  background: var(--mag);
+  box-shadow: 0 0 26px 5px rgba(255, 252, 242, 0.45);
+}
+
+/* ── sections, which are exposures ───────────────────────────────── */
+
+.section {
+  position: relative;
+  padding: clamp(64px, 12vh, 150px) clamp(18px, 5vw, 72px);
+  border-top: 1px solid rgba(122, 136, 180, 0.14);
+}
+
+/*
+ * The section's own whiteout: only when two of its bulbs land on one count.
+ * A leaf element rather than a pseudo driven by an inherited variable — the rig
+ * writes the opacity onto this and nothing else in the section is touched. It
+ * is rendered at zero, so a page with no JavaScript never sees it. The ceiling
+ * is measured and lives in Room.tsx with the number that writes it.
+ */
+.flare {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: var(--mag);
+  mix-blend-mode: screen;
+  opacity: 0;
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: clamp(28px, 5vh, 60px);
+}
+
+.eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.46em;
+  text-transform: uppercase;
+  color: var(--dust);
+}
+
+.h {
+  margin: 0;
+  font-weight: 400;
+  font-size: clamp(1.35rem, 4.4vw, 2.7rem);
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  line-height: 1.05;
+}
+
+/* Anything that is lit by a bulb. Before its first exposure it is not there. */
+.lamp {
+  position: relative;
+}
+
+.room[data-dark="1"] .lamp:not([data-lit]) {
+  opacity: 0;
+}
+
+/* Text under a bulb: magnesium at the instant, cooling to the cyanotype ghost. */
+.exposed {
+  color: color-mix(in srgb, var(--ghost), var(--mag) calc(var(--fl-e) * 100%));
+  text-shadow: 0 0 calc(var(--fl-f) * 30px) rgba(255, 252, 242, calc(var(--fl-f) * 0.5));
+}
+
+/*
+ * The quieter grade. It cools to the same ghost, warms to dust — and goes all
+ * the way to magnesium on --fl-f, which is the only variable that ever puts a
+ * photograph behind it. Same number drives the light and the ink, so they can
+ * never come apart: at the peak of a row's exposure the type is white on a
+ * 40%-strength highlight, which measures 5.3:1 at worst.
+ */
+.exposedDim {
+  color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--ghost), var(--dust) calc(var(--fl-e) * 100%)),
+    var(--mag) calc(var(--fl-f) * 100%)
+  );
+}
+
+/* ── the photographic plate ──────────────────────────────────────── */
+
+.plate {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--night);
+  border: 1px solid rgba(122, 136, 180, calc(0.12 + var(--fl-e) * 0.4));
+}
+
+.plate img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: grayscale(1) contrast(1.45) brightness(1.05);
+  /* Depth. Each print sits at its own distance, so the sheet is a rack of them
+     hanging in a room rather than one flat plane, and they slide past you at
+     different rates as the light plane goes by. The photograph moves inside its
+     own frame — never the frame — so nothing the rig has measured can shift,
+     and the overscale is what keeps an edge from ever showing. */
+  transform: translate3d(0, calc(var(--fl-d, 0) * var(--depth, 0px)), 0) scale(1.09);
+}
+
+/*
+ * The raking light. The plane the visitor is carrying passes over the print and
+ * you see the surface of it. It lives inside the plate, which clips it and
+ * isolates it, so it is over a photograph and never over a word — every caption
+ * on this page is on the rebate, off the picture, and this is one more reason
+ * that had to be true.
+ */
+.plate::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -50%;
+  height: 200%;
+  z-index: 4;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  opacity: calc(var(--fl-p, 0) * 0.3);
+  transform: translate3d(0, calc(var(--fl-d, 0) * 25%), 0);
+  /* No will-change. There are seven plates, four rows and a book plate all
+     moving on the same two variables; promoting every one of them for the
+     whole life of the page costs more on a phone than it saves. */
+  background: linear-gradient(
+    180deg,
+    rgba(255, 252, 242, 0) 36%,
+    rgba(255, 252, 242, 0.5) 47%,
+    rgba(255, 252, 242, 0.92) 50%,
+    rgba(255, 252, 242, 0.5) 53%,
+    rgba(255, 252, 242, 0) 64%
+  );
+}
+
+/* The blue is always on the emulsion; the light bleaches it back out. */
+.tint {
+  position: absolute;
+  inset: 0;
+  background: var(--cyan);
+  mix-blend-mode: color;
+  opacity: calc(1 - var(--fl-e) * 0.92);
+  pointer-events: none;
+}
+
+.veil {
+  position: absolute;
+  inset: 0;
+  background: var(--night);
+  /* At rest this leaves half the photograph on the wall — a cooled ghost, not
+     an empty frame. Scrolling back up must find something still there. */
+  opacity: calc(0.56 - 0.52 * var(--fl-e));
+  pointer-events: none;
+}
+
+.bloom {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(125% 105% at 50% 38%, rgba(255, 252, 242, 0.95), rgba(255, 252, 242, 0) 68%);
+  mix-blend-mode: screen;
+  opacity: calc(var(--fl-f) * 0.8);
+  pointer-events: none;
+}
+
+/* ── exposure I: the contact sheet ───────────────────────────────── */
+
+.sheet {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: clamp(10px, 1.6vw, 22px);
+  padding: clamp(10px, 1.6vw, 22px);
+  background: rgba(122, 136, 180, 0.05);
+  border: 1px solid rgba(122, 136, 180, 0.16);
+}
+
+.frame {
+  position: relative;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.frame .plate {
+  aspect-ratio: 4 / 3;
+}
+
+/* Three distances, one per column, so no two prints in a row travel together. */
+.sheet .frame:nth-child(3n + 1) {
+  --depth: 9px;
+}
+
+.sheet .frame:nth-child(3n + 2) {
+  --depth: 17px;
+}
+
+.sheet .frame:nth-child(3n) {
+  --depth: 5px;
+}
+
+/* Grease pencil, on whichever frame the record is presently counting through. */
+.mark {
+  position: absolute;
+  inset: 6% 4%;
+  z-index: 5;
+  border: 2px solid var(--cyan);
+  border-radius: 50%;
+  transform: rotate(-4deg);
+  mix-blend-mode: screen;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+}
+
+.frame[data-mark="1"] .mark {
+  opacity: 0.9;
+}
+
+/*
+ * Written on the rebate, the way you write on a contact sheet — the frame
+ * number included. It used to be set into the top-left corner of the picture,
+ * where a blown highlight took it to about 1:1. Off the picture it is on the
+ * flat ground and it cannot be reached by any bulb.
+ */
+.margin {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 9px 2px 0;
+  font-size: clamp(9px, 1.1vw, 11px);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.mnum {
+  flex: none;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+.mtitle {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mlen {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The frame that is not a named track. */
+.marginNote {
+  align-items: flex-start;
+}
+
+.mnote {
+  flex: 1;
+  letter-spacing: 0.16em;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+
+.sheetFoot {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: clamp(18px, 3vh, 34px);
+  font-size: 10px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+}
+
+/*
+ * The held exposure used to live here — a full-viewport photograph carrying the
+ * tagline, between the sheet and the dates. It was the one section that was a
+ * mood rather than a chore made beautiful, and it was cut. The sheet now runs
+ * straight into the dates, which are the same .section rule, so there is no
+ * seam to smooth over.
+ */
+
+/* ── exposure II: the dates ──────────────────────────────────────── */
+
+.shows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.4vh, 16px);
+}
+
+.show {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: clamp(12px, 3vw, 40px);
+  padding: clamp(14px, 2.4vh, 26px) clamp(12px, 2vw, 26px);
+  border: 1px solid rgba(122, 136, 180, calc(0.1 + var(--fl-e) * 0.35));
+  /* Sideways only. A row that moved vertically would move the thing the rig has
+     measured to decide when the light plane reaches it; sideways it can pass
+     you without lying about where it is. */
+  transform: translate3d(calc(var(--fl-d, 0) * var(--slide, 0px)), 0, 0);
+}
+
+.show:nth-child(odd) {
+  --slide: 11px;
+}
+
+.show:nth-child(even) {
+  --slide: -15px;
+}
+
+/* What the bulb shows you behind the row, for as long as it is burning. */
+.showShot {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+
+/*
+ * 0.40, not 0.62. Solved, not chosen: a pixel of this print can be pure white
+ * after the contrast pass, and the row's type — magnesium at exactly the moment
+ * the shot is at full strength, see .exposedDim — needs the highlight under
+ * sRGB 117 to hold 4.5:1. 0.40 over the night ground lands at 102 and measures
+ * 5.3:1 at its worst point. The photograph is still plainly there.
+ */
+.showShot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: grayscale(1) contrast(1.55) brightness(1.1);
+  opacity: calc(var(--fl-f) * 0.4);
+  transform: translate3d(0, calc(var(--fl-d, 0) * 14px), 0) scale(1.12);
+}
+
+.showDate {
+  font-size: clamp(1.5rem, 5.4vw, 2.8rem);
+  letter-spacing: 0.06em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.showMonth {
+  font-size: 0.42em;
+  letter-spacing: 0.3em;
+}
+
+.showWhere {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.showCity {
+  font-size: clamp(0.85rem, 2.2vw, 1.15rem);
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+}
+
+.showVenue {
+  font-size: 10px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+}
+
+.showState {
+  font-size: 9px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Struck out in grease pencil, like a frame you are not going to print. */
+.struck::after {
+  content: "";
+  position: absolute;
+  left: 2%;
+  right: 2%;
+  top: 50%;
+  z-index: 2;
+  border-top: 2px solid var(--cyan);
+  transform: rotate(-1.4deg);
+  transform-origin: 0 50%;
+  opacity: calc(0.35 + var(--fl-e) * 0.5);
+  pointer-events: none;
+}
+
+/* ── exposure III: booking ───────────────────────────────────────── */
+
+.book {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: clamp(20px, 4vw, 60px);
+  align-items: end;
+}
+
+.bookCard {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(12px, 2.2vh, 22px);
+}
+
+.mail {
+  /* Bottom-aligned in a 44px box: the rule stays welded to the baseline while
+     the target grows upward into space that was empty anyway. */
+  display: inline-flex;
+  align-items: flex-end;
+  min-height: 44px;
+  font-size: clamp(1.05rem, 5.4vw, 2.1rem);
+  letter-spacing: 0.14em;
+  text-decoration: none;
+  word-break: break-word;
+  color: color-mix(in srgb, var(--ghost), var(--mag) calc(var(--fl-e) * 100%));
+  border-bottom: 1px solid rgba(122, 136, 180, calc(0.2 + var(--fl-e) * 0.5));
+  padding-bottom: 6px;
+  transition: border-color 0.2s;
+}
+
+.mail:hover,
+.mail:focus-visible {
+  border-bottom-color: var(--mag);
+  outline: none;
+}
+
+.bookMeta {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+}
+
+.bookMeta a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(122, 136, 180, 0.3);
+}
+
+.bookMeta a:hover,
+.bookMeta a:focus-visible {
+  color: var(--mag);
+  border-bottom-color: var(--mag);
+}
+
+.bookPlate {
+  --depth: 20px;
+  aspect-ratio: 1 / 1;
+  width: 100%;
+  max-width: 380px;
+  margin-left: auto;
+}
+
+.colophon {
+  margin-top: clamp(40px, 8vh, 90px);
+  padding-top: 18px;
+  border-top: 1px solid rgba(122, 136, 180, 0.14);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 9px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+}
+
+/* ── narrow ──────────────────────────────────────────────────────── */
+
+/* The film runs down the left edge when there is room for it beside the page. */
+@media (min-width: 900px) {
+  .room {
+    --railW: 64px;
+  }
+}
+
+/*
+ * And across the foot when there is not. Same mechanism, turned ninety degrees:
+ * the frame loop reads which way the strip is longer and writes the transform
+ * on that axis, so nothing here has a counterpart in JavaScript to keep in step.
+ *
+ * Turned on its side the strip is also the thing a thumb reaches first, so it
+ * gets the whole 58px as a target and the two ends give back what they can:
+ * the spool is decoration and shrinks, the shutter is a command and does not.
+ */
+@media (max-width: 899px) {
+  .room {
+    --railH: 58px;
+  }
+
+  .rail {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    height: var(--railH);
+    flex-direction: row;
+    border-right: 0;
+    border-top: 1px solid rgba(122, 136, 180, 0.26);
+  }
+
+  .railShutter {
+    height: auto;
+    width: 58px;
+    border-bottom: 0;
+    border-right: 1px solid rgba(122, 136, 180, 0.26);
+  }
+
+  .railStrip {
+    min-height: 0;
+    min-width: 80px;
+  }
+
+  .railStock {
+    inset: 12px 0;
+    background-image:
+      repeating-linear-gradient(90deg, rgba(122, 136, 180, 0.2) 0 1px, transparent 1px 30px),
+      linear-gradient(180deg, rgba(122, 136, 180, 0.04), rgba(122, 136, 180, 0.1), rgba(122, 136, 180, 0.04));
+  }
+
+  .railRun {
+    inset: 12px 0;
+    clip-path: inset(0 100% 0 0);
+    background-image:
+      repeating-linear-gradient(90deg, rgba(2, 3, 9, 0.9) 0 2px, transparent 2px 30px),
+      linear-gradient(90deg, rgba(255, 252, 242, 0.42), rgba(46, 78, 168, 0.5) 70%, rgba(46, 78, 168, 0.34));
+  }
+
+  .railPerf {
+    inset: 0 -16px;
+    background-image:
+      repeating-linear-gradient(90deg, rgba(255, 252, 242, 0.32) 0 7px, transparent 7px 16px),
+      repeating-linear-gradient(90deg, rgba(255, 252, 242, 0.32) 0 7px, transparent 7px 16px);
+    background-size: 16px 6px, 16px 6px;
+    background-position: 0 3px, 0 calc(100% - 3px);
+    background-repeat: repeat-x, repeat-x;
+  }
+
+  .railGate {
+    left: 0;
+    right: auto;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    height: auto;
+  }
+
+  .railGate::before {
+    left: -1px;
+    right: auto;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    height: auto;
+  }
+
+  /* The light spilling round the gate, turned with it. A band, not a pointer,
+     for the same reason as down the edge: the strip is clipped at both ends and
+     a pointer would be cut in half at the head of the film and again at the
+     foot. An earlier pass tried a border triangle here and left the vertical
+     gradient underneath it, which drew a bar rather than a glow. */
+  .railGate::after {
+    left: -7px;
+    right: auto;
+    top: 0;
+    bottom: 0;
+    width: 14px;
+    height: auto;
+    background: linear-gradient(
+      90deg,
+      rgba(255, 252, 242, 0) 0%,
+      rgba(255, 252, 242, 0.3) 50%,
+      rgba(255, 252, 242, 0) 100%
+    );
+  }
+
+  .railSpool {
+    height: auto;
+    width: 38px;
+    border-top: 0;
+    border-left: 1px solid rgba(122, 136, 180, 0.26);
+  }
+}
+
+@media (max-width: 860px) {
+  .book {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+}
+
+@media (max-width: 640px) {
+  /* The prototype dropped the fourth link on a phone because it was a hero
+     with nowhere to go. This room has a booking exposure, so the link wraps
+     instead of disappearing. Targets stay at 44px, so the row is tall — the
+     hero has the height for it. */
+  .nav {
+    row-gap: 0;
+    gap: 0 6px;
+  }
+
+  .bot {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .row {
+    gap: 12px;
+  }
+
+  .lbl {
+    gap: 6px;
+    letter-spacing: 0.34em;
+  }
+
+  .word {
+    letter-spacing: 0.18em;
+    text-indent: 0.18em;
+  }
+
+  .deeper {
+    letter-spacing: 0.24em;
+    text-indent: 0.24em;
+    padding: 0 16px;
+  }
+
+  /*
+   * Two up. Three frames across a phone are thumbnails of a thumbnail, and two
+   * 4:3 ones were still only 115px of picture. Square is what a contact sheet
+   * off a 6x6 roll looks like anyway, it takes the same width to 153px, and it
+   * is a third more photograph for nothing — the sheet still fits a screen.
+   */
+  .sheet {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .frame .plate {
+    aspect-ratio: 1 / 1;
+  }
+
+  /* Two distances rather than three, because there are two columns; the rows
+     alternate, so no two prints that touch are ever at the same depth. */
+  .sheet .frame:nth-child(4n + 1),
+  .sheet .frame:nth-child(4n) {
+    --depth: 8px;
+  }
+
+  .sheet .frame:nth-child(4n + 2),
+  .sheet .frame:nth-child(4n + 3) {
+    --depth: 15px;
+  }
+
+  .show {
+    grid-template-columns: auto 1fr;
+    row-gap: 10px;
+  }
+
+  /* Half the pass. A row that swings fifteen pixels on a 1280 page is a print
+     going by; on a 375 one it is four percent of the width and the section
+     looks badly ruled. */
+  .show:nth-child(odd) {
+    --slide: 6px;
+  }
+
+  .show:nth-child(even) {
+    --slide: -8px;
+  }
+
+  .showState {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+}
+
+/*
+ * ── a phone on its side, and any short window ────────────────────────
+ *
+ * 812 by 375. The hero has already been told it may not be taller than the
+ * space there is; what is left is to stop the room's own margins eating the
+ * space it does have. The film gives back twelve pixels, the room's padding
+ * comes in, and the shutter-release loses the descender that hangs below it.
+ */
+@media (max-height: 560px) and (max-width: 899px) {
+  .room {
+    --railH: 46px;
+  }
+
+  .ui {
+    padding: 14px 16px;
+  }
+
+  .mid {
+    gap: 8px;
+  }
+
+  .capWrap {
+    gap: 10px;
+    margin-bottom: 4px;
+  }
+
+  .deeper::after {
+    display: none;
+  }
+
+  .railShutter {
+    width: 46px;
+  }
+
+  .railSpool {
+    width: 34px;
+  }
+
+  .railIris {
+    width: 18px;
+    height: 18px;
+  }
+
+  .railHub {
+    width: 20px;
+    height: 20px;
+  }
+
+  .railHub::before {
+    inset: 6px;
+  }
+}
+
+/* ── reduced motion: the room is simply lit, and stays lit ───────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .word,
+  .mark,
+  .play,
+  .bulb,
+  .deeper,
+  .ways,
+  .mail,
+  .railIris,
+  .railIris::after {
+    transition: none;
+  }
+
+  .lamp {
+    opacity: 1 !important;
+  }
+
+  /*
+   * Every scroll set piece resolves to its settled state and stays there. The
+   * blade is never closed in the first place — the rig leaves it alone — but
+   * saying so here as well means a section can never be behind one even if the
+   * setting is changed mid-session. Depth, the rake and the sideways pass all
+   * go to nothing; the transport keeps its gate, which is information, and
+   * loses its drift, which is decoration.
+   */
+  .shutterBlade {
+    transform: translate3d(0, 100%, 0) !important;
+  }
+
+  .shutterSlit {
+    opacity: 0 !important;
+  }
+
+  .plate::after {
+    opacity: 0 !important;
+  }
+
+  .plate img,
+  .showShot img {
+    transform: none !important;
+  }
+
+  .show {
+    transform: none !important;
+  }
+
+  .railPerf,
+  .railHub {
+    transform: none !important;
+  }
+}

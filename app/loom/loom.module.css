@@ -1,0 +1,1259 @@
+/*
+ * LOOM — one page, two colourways, cell-aligned monospace.
+ *
+ * There is one device on this page and it is the counting grid. A band is a
+ * strip cut into N cells; the count runs along it; the cells it has just
+ * passed are open and you see the photograph through them. Every section of
+ * this page — the wordmark, the tracklist, the record, the dates, the
+ * contact, the transport — is bands. Nothing here is laid out in a way the
+ * loom could not produce.
+ *
+ * The loom is worked at two tensions.
+ *
+ *   tight   one character to the cell, the count landing on it as full accent
+ *           with a trail behind. The hero and the section headings. This is
+ *           meant to be too much.
+ *
+ *   loose   one word to the cell. The count passes *under* the words as a
+ *           warm wash with an accent edge, two cells deep, well below the rate
+ *           of the hero, and the ink never opens far enough for the photograph
+ *           to swallow the text. Everything a visitor has to read.
+ *
+ * Below the hero every stack is padded, so the bands have margins. They are
+ * still bands.
+ *
+ * ---------------------------------------------------------------- the palette
+ *
+ * Everything below the theme block is written in custom properties and never in
+ * a literal colour, so `/loom` and `/loom-bone` are the same rules with two sets
+ * of values. Anything added here must go in through the properties or it will
+ * only exist in one of the two, which defeats the comparison.
+ *
+ *   --ink        the ground, and the closed face of a cell
+ *   --ink2       a shade off it: the transport's plinth
+ *   --warp       the structural rule — stack edges, the head of the transport
+ *   --warp-dim   the hairline between two cells
+ *   --sulphur    the accent, whatever the accent is in this colourway
+ *   --chalk      reading text        --chalk-dim   secondary text
+ *   --lit-loose  the face of a loose cell the count is standing on
+ *   --flare      the type on the two cells immediately behind a tight count
+ *   --photo-*    how a photograph is printed in this colourway
+ */
+
+/* ------------------------------------------------------------ the two worlds */
+
+/*
+ * The body is painted from the colourway too. `:has` rather than a class on
+ * <html>, because app/layout.tsx belongs to everybody and a route may not touch
+ * it — and because this way the page is the right colour on the first paint
+ * with no script involved.
+ */
+:global(body) {
+  background: #14151d;
+  color: #dfdacf;
+  color-scheme: dark;
+  overflow-x: hidden;
+}
+
+:global(body:has([data-colourway="bone"])) {
+  background: #e2ded5;
+  color: #121110;
+  color-scheme: light;
+}
+
+.page[data-colourway="ink"] {
+  /*
+   * Ink and brass. The old ground was #0B0C18 — a hard, violet-leaning
+   * blue-black — under a flat violet warp and an acid sulphur, and the three of
+   * them buzzed. The ground is warmed and lifted a little off true black so it
+   * stops being a hole; the warp is taken off violet and down into prussian, so
+   * it is a real blue rather than a purple that happened; and the sulphur is
+   * walked round to brass, which keeps the yellow but loses the fluorescence.
+   * Text is warmed to match the brass instead of the old cold lilac white.
+   */
+  --ink: #14151d;
+  --ink2: #1c1e2a;
+  --warp: #33456e;
+  --warp-dim: #262c46;
+  --sulphur: #e8b93c;
+  --chalk: #dfdacf;
+  --chalk-dim: #aba598;
+  /* the lit cell of a loose band: brass stirred into the ink, not laid on it */
+  --lit-loose: #2c2412;
+  --flare: #ffffff;
+
+  --ink-rgb: 20, 21, 29;
+  --warp-rgb: 51, 69, 110;
+  --sulphur-rgb: 232, 185, 60;
+  --chalk-rgb: 223, 218, 207;
+
+  /*
+   * The photographs come out of the dark. They used to be pushed to
+   * contrast(1.5) brightness(1.06), which put near-white patches behind reading
+   * text and was both the harshest thing on the page and the contrast hazard.
+   * Held back to a dark print: the picture is still unmistakably there, it is no
+   * longer competing with the type.
+   */
+  --photo-filter: grayscale(1) contrast(1.32) brightness(0.82);
+  --photo-blend: normal;
+  /* flush stacks — the hero */
+  --ph-a: 0.28;
+  --ph-h: 0.3;
+  --ph-l: 0.14;
+  /* padded stacks — everything with words in it */
+  --pp-a: 0.18;
+  --pp-h: 0.2;
+  --pp-l: 0.14;
+
+  --grain-blend: overlay;
+  --grain-dot: rgba(223, 218, 207, 0.3);
+  --grain-op: 0.34;
+
+  --flash-blend: screen;
+  --flash-op: 0.3;
+
+  --lift: 0 -16px 34px -16px rgba(0, 0, 0, 0.9);
+}
+
+.page[data-colourway="bone"] {
+  /*
+   * Bone and oxblood, out of the original Polymeter — paper #DEDAD1, ink
+   * #121110, blood #6E1512 — lifted a shade because this page is a whole
+   * document rather than one screen, and a warm paper reads better slightly
+   * brighter than the rule beside it.
+   *
+   * The inversion is not a swap of hex values. On paper the cell is the light
+   * thing and the photograph is the dark thing, so everything that used to
+   * *open onto* a picture now *prints* one, and the direction of every rule
+   * turns over: --warp is darker than --warp-dim rather than lighter, the flare
+   * behind a tight count is near-black rather than white, and the accent is a
+   * deep oxblood rather than a bright brass, because on paper the loud colour
+   * has to be the dark one.
+   */
+  --ink: #e2ded5;
+  --ink2: #d5d0c4;
+  --warp: #9a9280;
+  --warp-dim: #c2bbaa;
+  --sulphur: #74160f;
+  --chalk: #121110;
+  --chalk-dim: #4a4640;
+  /* the lit cell of a loose band: oxblood stirred into the paper */
+  --lit-loose: #e0d2c7;
+  --flare: #100e0c;
+
+  --ink-rgb: 226, 222, 213;
+  --warp-rgb: 154, 146, 128;
+  --sulphur-rgb: 116, 22, 15;
+  --chalk-rgb: 18, 17, 16;
+
+  /*
+   * A photograph on paper is a print, not a window. Multiplied into the sheet
+   * so it can only ever darken it, and flattened hard — contrast well under 1
+   * with the brightness up — so its blacks land as a warm mid-grey around 70
+   * rather than as holes punched in the page. A high-contrast on-camera flash
+   * negative dropped straight onto bone would be eight black rectangles; this
+   * is the same picture printed.
+   */
+  --photo-filter: grayscale(1) contrast(0.62) brightness(1);
+  --photo-blend: multiply;
+  --ph-a: 0.32;
+  --ph-h: 0.28;
+  --ph-l: 0.14;
+  --pp-a: 0.17;
+  --pp-h: 0.16;
+  --pp-l: 0.14;
+
+  /* paper tooth, exactly as Polymeter had it */
+  --grain-blend: multiply;
+  --grain-dot: rgba(18, 17, 16, 0.24);
+  --grain-op: 0.5;
+
+  /* on paper the record arriving floods the sheet rather than lighting it */
+  --flash-blend: multiply;
+  --flash-op: 0.2;
+
+  --lift: 0 -14px 28px -16px rgba(52, 42, 34, 0.55);
+}
+
+/* ------------------------------------------------------------------ the page */
+
+.page {
+  /*
+   * The band at the foot of the screen, plus whatever the phone reserves below
+   * it. --rail is what the page has to keep clear; --rail-h is the band itself.
+   * Both are in pixels, so the padding this page reserves stays correct when
+   * the viewport height changes mid-scroll — which it does, on every phone,
+   * every time the URL bar hides.
+   */
+  --rail-h: 66px;
+  --rail: calc(var(--rail-h) + env(safe-area-inset-bottom, 0px));
+  /* written per frame from the clock's heat envelope */
+  --heat: 0;
+  /*
+   * Written per frame too, but slowly: 0 at rest, 1 while the record is locked
+   * on. Everything below reads it. It is an amplitude, never a switch — at 0
+   * the whole page is still counting, still opening, still tying itself
+   * together, just at a lower gain. The music is never what starts the motion.
+   */
+  --live: 0;
+  /* how much extra travel the hero holds for while the loom is re-cut */
+  --pin: 90svh;
+
+  position: relative;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding-bottom: var(--rail);
+  background: var(--ink);
+  color: var(--chalk);
+  font-family: ui-monospace, Menlo, "SF Mono", "Andale Mono", Consolas, monospace;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------------------------------------------------------------- a stack */
+
+.stack {
+  position: relative;
+  isolation: isolate;
+  /* opaque, so a photograph set to multiply has a sheet to print onto */
+  background: var(--ink);
+  border-top: 1px solid var(--warp);
+  scroll-margin-top: 0;
+  /*
+   * How far this stack has arrived, 0 to 1, written by the page from a cached
+   * scroll offset. The default is 1 — settled — so a section is correct before
+   * any script runs and under prefers-reduced-motion, where it is never
+   * written at all.
+   */
+  --in: 1;
+}
+
+/*
+ * The weft thrown across a section as it arrives: one accent thread races
+ * along the head of the stack and is gone by the time the section has settled.
+ * Transform and opacity only.
+ */
+.padded::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -1px;
+  z-index: 4;
+  display: block;
+  width: 100%;
+  height: 1px;
+  background: var(--sulphur);
+  transform: scaleX(var(--in));
+  transform-origin: 0 50%;
+  opacity: calc((1 - var(--in)) * 1.15);
+  pointer-events: none;
+}
+
+.stack:last-of-type {
+  border-bottom: 1px solid var(--warp);
+}
+
+/* One photograph behind a whole stack, so the open cells of every band in it
+   are windows onto one continuous picture rather than onto separate crops. */
+.photo {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  filter: var(--photo-filter);
+  mix-blend-mode: var(--photo-blend);
+  opacity: calc(var(--ph-a) + var(--heat) * var(--ph-h) + var(--live) * var(--ph-l));
+  transition: opacity 0.18s linear;
+}
+
+/* below the hero the picture is further back, so words sit on top of it. It
+   comes up with the record, and it comes up as the section arrives. */
+.padded .photo {
+  opacity: calc(
+    (var(--pp-a) + var(--heat) * var(--pp-h) + var(--live) * var(--pp-l)) * var(--in)
+  );
+}
+
+.inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(12px, 1.9vh, 26px);
+}
+
+.padded .inner {
+  padding: clamp(38px, 7.5vh, 96px) clamp(16px, 5vw, 72px);
+}
+
+/* A band racked out to one side as its section arrives is contained by the
+   section, so no amount of shear can put a horizontal scrollbar on the
+   document. Only the one axis is clipped; the weft thread across the head of
+   the stack still sits a pixel proud of it. */
+.padded {
+  overflow-x: clip;
+}
+
+/* the threads tying two neighbouring counts together when they land level */
+.weft {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.weft line {
+  stroke: rgba(var(--sulphur-rgb), calc(0.3 + var(--heat) * 0.36 + var(--live) * 0.24));
+  stroke-width: calc(1.5px + var(--live) * 1.1px);
+}
+
+/* ----------------------------------------------------------------- a band */
+
+.band {
+  display: block;
+  position: relative;
+  z-index: 2;
+}
+
+/*
+ * A section arriving is the loom being warped: the bands come in from
+ * alternating sides, further out the deeper into the stack they sit, and are
+ * drawn level as the section settles. The stagger used to run to four and a
+ * half times a 4vw base — nearly a fifth of the screen — which on a phone was
+ * a whole section sliding about. Halved, and the multipliers pulled in.
+ * --in is 1 long before there is anything to read, so nothing a visitor is
+ * looking at is ever in motion.
+ */
+.padded .inner > .band {
+  transform: translate3d(calc((1 - var(--in)) * var(--sh, 1) * 2.2vw), 0, 0);
+  opacity: calc(0.34 + var(--in) * 0.66);
+}
+
+.padded .inner > .band:nth-child(1) {
+  --sh: -1;
+}
+.padded .inner > .band:nth-child(2) {
+  --sh: 1.5;
+}
+.padded .inner > .band:nth-child(3) {
+  --sh: -1.9;
+}
+.padded .inner > .band:nth-child(4) {
+  --sh: 2.3;
+}
+.padded .inner > .band:nth-child(5) {
+  --sh: -2.6;
+}
+.padded .inner > .band:nth-child(6) {
+  --sh: 3;
+}
+
+.flush .band {
+  border-top: 1px solid var(--warp-dim);
+}
+
+.cells {
+  position: relative;
+  display: grid;
+  border-left: 1px solid var(--warp-dim);
+}
+
+/* A band with margins around it is a closed frame, not an open strip. The
+   right edge is the last cell's own border, so a band that wraps onto three
+   rows closes identically on every row. */
+.padded .cells {
+  border: 1px solid var(--warp-dim);
+  border-right: 0;
+}
+
+.cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  text-align: center;
+  line-height: 1;
+  border-right: 1px solid var(--warp-dim);
+  color: var(--chalk);
+}
+
+/* the closed face of a cell. Opening it is opacity on this, nothing else. */
+.cell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ink);
+  opacity: 0.94;
+  /* the ink returns fast so a cell that has just been counted does not read as
+     a second count; only the opening of the cell decays slowly */
+  transition: opacity 0.34s ease-out, background-color 0.09s linear;
+}
+
+.cell > span {
+  position: relative;
+  z-index: 1;
+  display: block;
+  padding: 0 1px;
+}
+
+/* a cell with nothing written in it stands a little open all the time */
+.cell.open::before {
+  opacity: 0.78;
+}
+
+/* ------------------------------------------------------ tight: the hero */
+
+/*
+ * t4 and t5 are only ever reached while the record is locked on: every band on
+ * the page carries a trail half again as long for as long as it is running.
+ *
+ * The floor is 0.34 rather than the old 0.12. At 0.12, a cell standing over a
+ * bright patch of photograph put white display type onto something close to
+ * white; the photographs are printed much darker now, and this is the second
+ * half of that fix. The whole tight range still runs three quarters of the way
+ * from closed to open, so the hero has lost nothing anyone can see.
+ */
+.tight .cell.t5::before {
+  opacity: 0.84;
+}
+.tight .cell.t4::before {
+  opacity: 0.76;
+}
+.tight .cell.t3::before {
+  opacity: 0.62;
+}
+.tight .cell.t2::before {
+  opacity: 0.47;
+}
+.tight .cell.t1::before {
+  opacity: 0.34;
+}
+.tight .cell.t1 > span,
+.tight .cell.t2 > span {
+  color: var(--flare);
+}
+
+/* the count itself: the accent, and only at full strength with the record on */
+.tight .cell.lit::before {
+  opacity: 1;
+  background: rgba(var(--sulphur-rgb), calc(0.82 + var(--live) * 0.18));
+  transition: none;
+}
+.tight .cell.lit > span {
+  color: var(--ink);
+}
+
+/* --------------------------------------- loose: everything you have to read */
+
+/*
+ * The trail never lifts the ink far enough for a bright patch of photograph to
+ * come through behind a word — that was the bug that made accent text vanish
+ * mid-trail. The whole range here is 0.94 down to 0.86, tighter than it was,
+ * which is also the single biggest thing done to make the page restful: under
+ * every line of reading text the picture now barely moves, and what you notice
+ * instead is the one cell the count is standing in.
+ */
+.loose .cell::before {
+  transition: opacity 0.6s ease-out, background-color 0.24s linear,
+    box-shadow 0.24s linear;
+}
+
+.loose .cell.open::before {
+  opacity: 0.9;
+}
+.loose .cell.t5::before {
+  opacity: 0.93;
+}
+.loose .cell.t4::before {
+  opacity: 0.925;
+}
+.loose .cell.t3::before {
+  opacity: calc(0.915 - var(--live) * 0.02);
+}
+.loose .cell.t2::before {
+  opacity: calc(0.895 - var(--live) * 0.025);
+}
+.loose .cell.t1::before {
+  opacity: calc(0.86 - var(--live) * 0.03);
+}
+
+/* The word lights whole: a warm cell and an accent edge round it. Nothing
+   inverts, so the text is the same brightness before, during and after. The
+   edge is drawn heavier while the record is running. */
+.loose .cell.lit::before {
+  opacity: 0.93;
+  background: var(--lit-loose);
+  box-shadow: inset 0 0 0 calc(1.5px + var(--live) * 1px) var(--sulphur);
+  transition: none;
+}
+.loose .cell.lit > span {
+  color: var(--sulphur);
+}
+
+/* -------------------------------------------------------------- registers */
+
+.display .cell {
+  font-size: min(4.2rem, calc(78vw / var(--n)));
+  padding: clamp(8px, 1.7vh, 22px) 0;
+  font-weight: 500;
+}
+
+.padded .display .cell {
+  font-size: min(3.6rem, calc(66vw / var(--n)));
+}
+
+/* a line of the sheet: a number, a word, a running time */
+.row .cell {
+  font-size: clamp(13px, 1.2vw, 17px);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  min-height: clamp(50px, 6.4vh, 70px);
+  padding: 6px 2px;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * A whole phrase to the cell. This register carries the nine sides of the
+ * record and the one line about the lineup — a sentence, cut up one word to a
+ * cell. Setting a sentence in letterspaced capitals and then dividing it with
+ * rules is about as much work as reading gets, so this register is the one
+ * place on the page that is set in ordinary sentence case.
+ */
+.word .cell {
+  font-size: clamp(13px, 1.35vw, 17px);
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  min-height: clamp(52px, 6.8vh, 78px);
+  padding: 8px 6px;
+}
+
+/* the one sentence about the four sides that are not named */
+.note .cell {
+  font-size: clamp(12px, 1.1vw, 15px);
+  letter-spacing: 0.03em;
+  line-height: 1.5;
+  min-height: clamp(44px, 5.2vh, 60px);
+  padding: 10px 12px;
+  color: var(--chalk-dim);
+}
+
+.micro .cell {
+  font-size: clamp(10px, 0.9vw, 11px);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  min-height: clamp(40px, 5vh, 50px);
+  padding: 4px 6px;
+  color: var(--chalk-dim);
+  overflow-wrap: anywhere;
+}
+
+.loose.micro .cell.t1 > span,
+.loose.micro .cell.t2 > span {
+  color: var(--chalk);
+}
+
+/* a band stood on its side: the count descends instead of running across */
+.vertical .cells {
+  border-left: 0;
+  border-top: 1px solid var(--warp-dim);
+}
+.vertical .cell {
+  border-right: 0;
+  border-bottom: 1px solid var(--warp-dim);
+}
+.padded .vertical .cells {
+  border: 1px solid var(--warp-dim);
+  border-right: 1px solid var(--warp-dim);
+  border-bottom: 0;
+}
+
+/* --------------------------------------------------------------- the hero */
+
+/*
+ * The hero holds while the visitor scrolls a screen further, and the weave is
+ * re-cut underneath them. The travel is a custom property so that
+ * prefers-reduced-motion can take it to nothing and the whole set piece
+ * resolves to a plain hero, with no script needed to know about it.
+ *
+ * svh, not dvh. dvh is the *current* viewport, which on a phone changes by the
+ * height of the URL bar the moment you start scrolling — so a sticky hero sized
+ * in dvh resizes underneath the visitor at exactly the moment the set piece
+ * begins, and the pin travel changes length half way through. svh is the
+ * viewport with the browser's chrome showing, which never changes: the hero is
+ * a stable box and at worst there is a sliver of the next section visible once
+ * the bar has gone.
+ */
+.heroPin {
+  position: relative;
+  height: calc(100vh - var(--rail) + var(--pin));
+  height: calc(100svh - var(--rail) + var(--pin));
+}
+
+.heroSticky {
+  position: sticky;
+  top: 0;
+  height: calc(100vh - var(--rail));
+  height: calc(100svh - var(--rail));
+}
+
+.hero {
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  height: 100%;
+  overflow: hidden;
+}
+
+.weaveWrap {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ink);
+}
+
+.weaveWrap canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.grain {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: calc(var(--grain-op) + var(--live) * 0.18);
+  mix-blend-mode: var(--grain-blend);
+  background-image: radial-gradient(circle at 1px 1px, var(--grain-dot) 0.5px, transparent 0.5px);
+  background-size: 3px 3px;
+}
+
+/* the way down into the page, and the only navigation it needs */
+.navStack {
+  background: var(--ink);
+}
+
+.navBand .cell {
+  min-height: clamp(52px, 7vh, 74px);
+  font-size: clamp(10px, 1.15vw, 14px);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+/* -------------------------------------------------------------- the shows */
+
+/* the nights set the height of their own band */
+.showsBand .cell {
+  min-height: clamp(64px, 9vh, 104px);
+  padding: 6px 0;
+}
+
+/* three columns down the whole band, so the dates line up and can be scanned */
+.showsBand .cell > .show {
+  display: grid;
+  grid-template-columns: minmax(0, 8rem) minmax(0, 9rem) minmax(0, 1fr);
+  width: 100%;
+  align-items: baseline;
+  gap: 0;
+}
+
+.showsBand .cell > .show > span {
+  padding: 0 clamp(10px, 1.6vw, 22px);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.showDate {
+  font-size: clamp(17px, 2vw, 28px);
+  letter-spacing: 0;
+  white-space: nowrap;
+  color: var(--sulphur);
+}
+.showCity {
+  font-size: clamp(11px, 1.15vw, 16px);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--chalk);
+}
+.showVenue {
+  font-size: clamp(11px, 1vw, 14px);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--chalk-dim);
+}
+.soldOut {
+  color: var(--sulphur);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------- the sheet */
+
+.tnum {
+  color: var(--chalk-dim);
+  font-size: clamp(11px, 1vw, 14px);
+}
+
+.ttitle {
+  color: var(--chalk);
+  font-size: clamp(13px, 1.45vw, 21px);
+  letter-spacing: 0.05em;
+}
+
+/* running times and dates are ordinary content: readable without waiting */
+.ttime {
+  color: var(--sulphur);
+  font-size: clamp(13px, 1.3vw, 19px);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.loose .cell.lit .tnum,
+.loose .cell.lit .ttitle,
+.loose .cell.lit .ttime {
+  color: var(--sulphur);
+}
+
+.email {
+  font-size: clamp(12px, 1.5vw, 21px);
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.place {
+  font-size: clamp(11px, 1.1vw, 15px);
+  letter-spacing: 0.12em;
+}
+
+/* ------------------------------------------------------------- the links */
+
+.cellLink {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  align-self: stretch;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 4px;
+  text-decoration: none;
+  color: var(--chalk);
+  overflow-wrap: anywhere;
+}
+
+.cellLink:hover {
+  color: var(--sulphur);
+}
+
+.loose .cell.lit .cellLink {
+  color: var(--sulphur);
+}
+
+/* Bandcamp and Spotify have no address yet. Shown, but not dressed as links. */
+.cell > .pending {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  color: var(--chalk-dim);
+  text-decoration: underline dashed var(--warp);
+  text-underline-offset: 5px;
+  cursor: default;
+}
+
+.pending i {
+  font-style: normal;
+  font-size: 8px;
+  letter-spacing: 0.2em;
+  text-decoration: none;
+  padding: 2px 6px;
+  border: 1px dashed var(--warp);
+  color: var(--chalk-dim);
+}
+
+.loose .cell.lit .pending,
+.loose .cell.lit .pending i {
+  color: var(--chalk);
+}
+
+/* --------------------------------------------------------- the transport
+ *
+ * A band pinned to the foot of the screen, counting on the idle clock before
+ * anything is pressed. It is still made of the loom's own cells and it still
+ * shows position three graphical ways with no clock face anywhere — but it is
+ * no longer *only* that, because only that was invisible. Being beautiful and
+ * being findable turned out to be different jobs and it was doing one of them.
+ *
+ * What is new, and why:
+ *
+ *   a plinth      the rail sits on --ink2 with a lift shadow under it, so it
+ *                 reads as an object resting on the page rather than as the
+ *                 last band of it.
+ *   a solid block the play control is the one saturated, filled rectangle
+ *                 anywhere below the hero. Nothing else on the page is a solid
+ *                 area of accent, so it cannot be mistaken for more loom.
+ *   a glyph       a triangle. There is no substitute for a triangle.
+ *   a word        PLAY, and THE RECORD under it, at every width. The word used
+ *                 to be dropped on a phone, which is exactly where it was most
+ *                 needed.
+ *   an arrival    it rises into place a beat after the page settles and knocks
+ *                 twice, then stops for good. Announcing itself once is worth
+ *                 more than being permanently loud.
+ */
+
+.rail {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  display: block;
+  width: 100%;
+  height: var(--rail);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 1.5px solid var(--warp);
+  background: var(--ink2);
+  box-shadow: var(--lift);
+  isolation: isolate;
+  -webkit-tap-highlight-color: transparent;
+  animation: railRise 620ms 280ms cubic-bezier(0.16, 0.84, 0.3, 1) both;
+}
+
+@keyframes railRise {
+  from {
+    transform: translateY(102%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+/* the picture under the transport, uncovered from the left by the cells the
+   record has been through, and further with the record running */
+.railPhoto {
+  opacity: calc(0.12 + var(--heat) * 0.14 + var(--live) * 0.3);
+}
+
+.railGrid {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  height: 100%;
+}
+
+/* --------------------------------------------------------- the play control */
+
+.railPlay {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: clamp(116px, 17vw, 208px);
+  height: 100%;
+  padding: 0 clamp(8px, 1.4vw, 18px);
+  margin: 0;
+  border: 0;
+  border-right: 1.5px solid var(--warp);
+  /* the one solid block of accent on the page */
+  background: var(--sulphur);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* two knocks on arrival, then it settles and never does it again */
+.railPlay::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  animation: railKnock 1100ms 1150ms 2 ease-out both;
+}
+
+@keyframes railKnock {
+  0% {
+    box-shadow: 0 0 0 0 rgba(var(--sulphur-rgb), 0.55);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 20px rgba(var(--sulphur-rgb), 0);
+  }
+}
+
+.railFace {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  font-size: clamp(12px, 1.05vw, 15px);
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-indent: 0.2em;
+  white-space: nowrap;
+}
+
+.railGlyph {
+  display: block;
+  flex: none;
+  width: 13px;
+  height: 15px;
+  text-indent: 0;
+}
+
+.railGlyph svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+
+.railWord {
+  position: relative;
+  z-index: 1;
+  font-size: clamp(8px, 0.72vw, 10px);
+  letter-spacing: 0.18em;
+  text-indent: 0.18em;
+  white-space: nowrap;
+  opacity: 0.72;
+}
+
+.railPlay:hover,
+.railPlay:active {
+  background: var(--sulphur);
+  filter: brightness(1.12);
+}
+
+/* ------------------------------------------------------------- the seeking */
+
+.railTrack {
+  position: relative;
+  height: 100%;
+  cursor: ew-resize;
+  /* a drag along the rail is a seek, not a page scroll */
+  touch-action: none;
+}
+
+.railCells {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  border-left: 0;
+}
+
+.railCell {
+  min-height: 0;
+  height: 100%;
+  border-right: 1px solid var(--warp-dim);
+}
+
+/*
+ * Order matters here: these all weigh the same, so the later rule wins. A cell
+ * the record has passed is open; a cell the count is on beats it.
+ */
+.rail .railCell::before {
+  background: var(--ink);
+  opacity: 0.94;
+  transition: opacity 0.4s ease-out, background-color 0.1s linear;
+}
+
+/* the warp taken up: everything to the left of the needle stands open */
+.rail .railCell.took::before {
+  opacity: calc(0.56 - var(--live) * 0.18);
+}
+
+/* the cell the needle is inside */
+.rail .railCell.taking::before {
+  opacity: calc(0.74 - var(--live) * 0.12);
+}
+
+.rail .railCell.t3::before {
+  opacity: 0.86;
+}
+.rail .railCell.t2::before {
+  opacity: 0.7;
+}
+.rail .railCell.t1::before {
+  opacity: 0.5;
+}
+
+/* at rest the count is a warm cell with an accent edge — furniture that still
+   counts. With the record on it is the loudest thing on the page. */
+.rail .railCell.lit::before {
+  opacity: 0.95;
+  background: var(--lit-loose);
+  box-shadow: inset 0 0 0 1.5px var(--sulphur);
+  transition: none;
+}
+
+.railOn .railCell.lit::before {
+  opacity: 1;
+  background: var(--sulphur);
+  box-shadow: none;
+  transition: none;
+}
+
+/* the warp taken up: one thread along the head of the band, and a wash over
+   everything behind it, so the record's place on the rail reads at a glance
+   whether it is running or standing still */
+.railTaken {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 4;
+  display: block;
+  width: 100%;
+  background: linear-gradient(
+    to bottom,
+    var(--sulphur) 0 3px,
+    rgba(var(--sulphur-rgb), 0.06) 3px 100%
+  );
+  opacity: calc(0.55 + var(--live) * 0.45);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  pointer-events: none;
+}
+
+/* the shuttle: one thread crossing the whole band, where the needle is */
+.railNeedle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  display: block;
+  width: calc(2px + var(--live) * 1px);
+  background: var(--sulphur);
+  opacity: calc(0.6 + var(--live) * 0.4);
+  box-shadow: 0 0 calc(3px + var(--live) * 12px)
+    rgba(var(--sulphur-rgb), calc(0.25 + var(--live) * 0.5));
+  pointer-events: none;
+}
+
+/* --------------------------------------------------- the record arriving */
+
+.flash {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  background: var(--sulphur);
+  opacity: 0;
+  mix-blend-mode: var(--flash-blend);
+}
+
+.arrive .flash {
+  animation: flash 780ms ease-out;
+}
+
+@keyframes flash {
+  0% {
+    opacity: var(--flash-op);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* every cell on the page opens at once, in a wave, and closes again */
+.arrive .cell::before {
+  animation: arrive 1000ms ease-out;
+  animation-delay: calc(var(--i, 0) * 16ms + var(--b, 0) * 70ms);
+}
+
+@keyframes arrive {
+  26% {
+    opacity: 0;
+  }
+}
+
+/* ---------------------------------------------------------- getting about */
+
+.skip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 70;
+  padding: 13px 20px;
+  background: var(--sulphur);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transform: translateY(-140%);
+}
+
+.skip:focus {
+  transform: none;
+}
+
+/*
+ * Keyboard focus fills the cell with the accent and inverts the type. An
+ * outline would not do: a lit cell already wears an accent edge, and a focus
+ * ring that looks like the count is no focus ring at all.
+ */
+.page a:focus-visible,
+.page button:focus-visible {
+  outline: 3px solid var(--sulphur);
+  outline-offset: -4px;
+  color: var(--sulphur);
+}
+
+/* the play control is already solid accent, so its ring has to be the ground */
+.page .railPlay:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: -4px;
+  color: var(--ink);
+}
+
+/* the whole cell, not just the anchor inside it, so the target is unmissable */
+.cell:has(:focus-visible)::before {
+  opacity: 1;
+  background: var(--sulphur);
+  box-shadow: none;
+  transition: none;
+}
+
+.cell:has(:focus-visible) :focus-visible {
+  outline-color: var(--ink);
+  color: var(--ink);
+}
+
+.cell:has(:focus-visible) > span,
+.cell:has(:focus-visible) .pending,
+.cell:has(:focus-visible) .pending i {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+/* the seek control is the whole band, so its focus ring is the whole band */
+.page .railTrack:focus-visible {
+  outline: 3px solid var(--sulphur);
+  outline-offset: -3px;
+}
+
+/* ------------------------------------------------------------------ misc */
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------- the phone */
+
+@media (max-width: 640px) {
+  .page {
+    /* not smaller than the desktop rail: this is where it was hardest to find,
+       and a 62px band with a 44px-plus control in it is the floor, not a luxury */
+    --rail-h: 62px;
+    /* a phone gets a shorter hold: the same set piece, less thumb */
+    --pin: 52svh;
+  }
+  .padded .inner {
+    padding: clamp(30px, 5.5vh, 60px) 16px;
+  }
+  .padded .inner > .band {
+    transform: translate3d(calc((1 - var(--in)) * var(--sh, 1) * 1.6vw), 0, 0);
+  }
+  .railPlay {
+    width: 118px;
+    padding: 0 8px;
+  }
+  .showsBand .cell {
+    min-height: 78px;
+  }
+  .showsBand .cell > .show {
+    grid-template-columns: minmax(0, 4.6rem) minmax(0, 1fr);
+    align-items: center;
+    row-gap: 4px;
+  }
+  .showsBand .cell > .show > span {
+    padding: 0 12px;
+  }
+  .showDate {
+    grid-row: span 2;
+  }
+}
+
+/* a phone on its side: about 812 by 375, and the hero has to fit in 375 */
+@media (max-height: 460px) and (orientation: landscape) {
+  .page {
+    --rail-h: 54px;
+    --pin: 42svh;
+  }
+  .display .cell {
+    padding: 4px 0;
+  }
+  .navBand .cell {
+    min-height: 44px;
+  }
+  .micro .cell {
+    min-height: 34px;
+  }
+  .padded .inner {
+    padding: clamp(24px, 9vh, 48px) clamp(16px, 5vw, 72px);
+  }
+}
+
+/*
+ * Less motion. The scroll set pieces resolve to their settled state and
+ * nothing large moves: the hero's travel goes to nothing, so it is a plain
+ * hero and the weave is never re-cut; the sections are already arrived, since
+ * --in defaults to 1 and the page never writes it. Everything is still
+ * readable and the transport is still fully operable — the count carries on,
+ * at the clock's slower resting period — and it is simply present at the foot
+ * of the screen from the first frame rather than rising into it.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .page {
+    --pin: 0px;
+  }
+  .cell::before,
+  .loose .cell::before,
+  .rail .railCell::before {
+    transition: none;
+  }
+  .arrive .cell::before,
+  .arrive .flash {
+    animation: none;
+  }
+  .photo {
+    transition: none;
+  }
+  .padded .inner > .band {
+    transform: none;
+    opacity: 1;
+  }
+  .padded::after {
+    display: none;
+  }
+  .rail,
+  .railPlay::before {
+    animation: none;
+  }
+  .railNeedle {
+    box-shadow: none;
+  }
+}
